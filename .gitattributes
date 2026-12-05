@@ -1,0 +1,6 @@
+# Enforce LF line endings across Windows 11 and macOS for container compatibility
+* text=auto eol=lf
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
