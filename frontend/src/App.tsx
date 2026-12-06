@@ -1,27 +1,47 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { ThemeProvider } from "./context/ThemeContext";
 import { TopToolbar } from "./components/layout/TopToolbar";
 import { ComponentLibrary } from "./components/library/ComponentLibrary";
 import { CircuitCanvas } from "./components/canvas/CircuitCanvas";
-import { AnalysisMode, ComponentCatalogItem, ComponentParameters } from "./types/workspace";
+import { COMPONENT_CATALOG } from "./data/componentCatalog";
+import { useCircuitEditor } from "./hooks/useCircuitEditor";
+import { AnalysisMode, ComponentCatalogItem } from "./types/workspace";
+import {
+  componentToDisplayParams,
+  toBackendAnalysisMode,
+  toCatalogType,
+} from "./utils/circuitAdapter";
 
 const WorkspaceApp: React.FC = () => {
   const [analysisMode, setAnalysisMode] = useState<AnalysisMode>("DC");
-  const [selectedComponent, setSelectedComponent] = useState<ComponentCatalogItem | null>(null);
-  const [paramsMap, setParamsMap] = useState<Record<string, ComponentParameters>>({});
+  const [catalogSelection, setCatalogSelection] = useState<ComponentCatalogItem | null>(null);
+  const editor = useCircuitEditor();
 
-  const handleUpdateParams = (params: ComponentParameters) => {
-    if (!selectedComponent) return;
-    setParamsMap((prev) => ({
-      ...prev,
-      [selectedComponent.id]: params,
-    }));
+  const selectedInstance = useMemo(
+    () => editor.circuit.components.find((c) => c.id === editor.selectedComponentId) ?? null,
+    [editor.circuit.components, editor.selectedComponentId],
+  );
+
+  const selectedCatalogItem = useMemo(() => {
+    if (selectedInstance) {
+      const catType = toCatalogType(selectedInstance.type);
+      return COMPONENT_CATALOG.find((item) => item.type === catType) ?? null;
+    }
+    return catalogSelection;
+  }, [selectedInstance, catalogSelection]);
+
+  const currentParams = useMemo(() => {
+    if (selectedInstance) {
+      return componentToDisplayParams(selectedInstance);
+    }
+    return catalogSelection?.defaultParams;
+  }, [selectedInstance, catalogSelection]);
+
+  const handleAnalysisModeChange = (mode: AnalysisMode) => {
+    setAnalysisMode(mode);
+    editor.setAnalysisMode(toBackendAnalysisMode(mode));
   };
-
-  const currentParams = selectedComponent
-    ? paramsMap[selectedComponent.id] || selectedComponent.defaultParams
-    : undefined;
 
   return (
     <div
@@ -31,24 +51,54 @@ const WorkspaceApp: React.FC = () => {
         color: "var(--text-primary)",
       }}
     >
-      {/* 52px Fixed Top Engineering Toolbar */}
       <TopToolbar
         analysisMode={analysisMode}
-        onAnalysisModeChange={setAnalysisMode}
+        onAnalysisModeChange={handleAnalysisModeChange}
       />
 
-      {/* Main Workspace Area (Full-Bleed Engineering Canvas with Floating Overlays) */}
       <div className="flex-1 w-full h-full relative overflow-hidden">
         <CircuitCanvas
-          selectedComponent={selectedComponent}
+          circuit={editor.circuit}
+          selectedCatalogItem={selectedCatalogItem}
+          selectedComponentId={editor.selectedComponentId}
+          selectedConnectionId={editor.selectedConnectionId}
           selectedParams={currentParams}
-          onUpdateParams={handleUpdateParams}
-          onClearSelectedComponent={() => setSelectedComponent(null)}
+          onSelectNode={(id) => {
+            editor.setSelectedComponentId(id);
+            if (id) setCatalogSelection(null);
+          }}
+          onSelectEdge={editor.setSelectedConnectionId}
+          onPlaceComponent={editor.placeComponent}
+          onMoveComponent={editor.moveComponent}
+          onMoveJunction={editor.moveJunction}
+          onRotateComponent={editor.rotateComponent}
+          onConnectEndpoints={editor.connectEndpoints}
+          onDeleteComponent={editor.deleteComponent}
+          onDeleteJunction={editor.deleteJunction}
+          onDeleteConnection={editor.deleteConnection}
+          onInsertJunctionOnWire={editor.insertJunctionOnWire}
+          onUpdateParams={(params) => {
+            if (selectedInstance) {
+              editor.updateComponentParams(selectedInstance.id, params);
+            }
+          }}
+          onClearSelectedComponent={() => {
+            editor.setSelectedComponentId(null);
+            setCatalogSelection(null);
+          }}
+          canUndo={editor.canUndo}
+          canRedo={editor.canRedo}
+          onUndo={editor.undo}
+          onRedo={editor.redo}
         />
         <ComponentLibrary
-          selectedComponent={selectedComponent}
-          paramsMap={paramsMap}
-          onSelectComponent={setSelectedComponent}
+          selectedComponent={catalogSelection}
+          onSelectComponent={(item) => {
+            setCatalogSelection(item);
+            if (item) {
+              editor.placeComponent(item.type, { x: 320, y: 220 });
+            }
+          }}
         />
       </div>
     </div>

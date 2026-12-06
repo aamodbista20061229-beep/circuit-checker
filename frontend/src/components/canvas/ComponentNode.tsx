@@ -1,0 +1,117 @@
+import React, { useEffect } from "react";
+import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
+import type { CircuitComponent } from "../../types/circuit";
+import { getComponentDimensions, getTerminalOffsets, toCatalogType } from "../../utils/circuitAdapter";
+import type { Position as Point } from "../../types/circuit";
+import { SchematicSymbol } from "../symbols/SchematicSymbols";
+
+type HandleSide = "left" | "right" | "top" | "bottom";
+
+const SIDE_TO_POSITION: Record<HandleSide, Position> = {
+  left: Position.Left,
+  right: Position.Right,
+  top: Position.Top,
+  bottom: Position.Bottom,
+};
+
+function getHandleSide(offset: Point): HandleSide {
+  if (offset.x < 0) return "left";
+  if (offset.x > 0) return "right";
+  if (offset.y < 0) return "top";
+  return "bottom";
+}
+
+export const ComponentNode: React.FC<NodeProps> = ({ id, data, selected }) => {
+  const { component, labelSide = "bottom" } = data as {
+    component: CircuitComponent;
+    labelSide?: "top" | "bottom" | "left" | "right";
+  };
+  const rotation = component.visual?.rotation ?? 0;
+  const updateNodeInternals = useUpdateNodeInternals();
+
+  const { width, height } = getComponentDimensions(component.type, rotation);
+  const baseDimensions = getComponentDimensions(component.type, 0);
+  const terminalOffsets = getTerminalOffsets(component.type, rotation);
+
+  useEffect(() => {
+    updateNodeInternals(id);
+  }, [id, rotation, width, height, updateNodeInternals]);
+
+  return (
+    <div
+      className="relative select-none transition-all"
+      style={{
+        width,
+        height,
+        outline: selected ? "1.5px dashed var(--accent-primary)" : "none",
+        outlineOffset: 3,
+        borderRadius: 6,
+      }}
+    >
+      {/*
+        The symbol keeps its authored 80x40 (or 40x40 ground) size and is
+        rotated about the node centre. The outer wrapper only changes its
+        measured box so React Flow places handles on the rotated lead tips.
+      */}
+      <div
+        className="absolute pointer-events-none"
+        style={{
+          left: "50%",
+          top: "50%",
+          width: baseDimensions.width,
+          height: baseDimensions.height,
+          transform: `translate(-50%, -50%) rotate(${rotation}deg)`,
+          transformOrigin: "center center",
+        }}
+      >
+        <SchematicSymbol
+          type={toCatalogType(component.type)}
+          className="w-full h-full"
+        />
+      </div>
+
+      {component.terminals.map((terminal, index) => {
+        const offset = terminalOffsets[index];
+        if (!offset) return null;
+        return (
+          <Handle
+            key={terminal.id}
+            type="source"
+            position={SIDE_TO_POSITION[getHandleSide(offset)]}
+            id={terminal.id}
+            isConnectableStart
+            isConnectableEnd
+            style={{
+              width: 9,
+              height: 9,
+              background: "var(--accent-primary)",
+              border: "2px solid var(--bg-surface)",
+            }}
+          />
+        );
+      })}
+
+      {component.visual?.label_visible !== false && (
+        <span
+          className={`absolute text-[10px] font-mono font-semibold leading-none whitespace-nowrap transition-all duration-100 ${
+            selected ? "pointer-events-auto" : "pointer-events-none"
+          }`}
+          style={{
+            color: "var(--text-primary)",
+            paintOrder: "stroke fill",
+            WebkitTextStroke: "3px var(--bg-canvas)",
+            ...(labelSide === "right"
+              ? { left: "100%", marginLeft: 6, top: "50%", transform: "translateY(-50%)" }
+              : labelSide === "left"
+                ? { right: "100%", marginRight: 6, top: "50%", transform: "translateY(-50%)" }
+                : labelSide === "top"
+                  ? { bottom: "100%", marginBottom: 4, left: "50%", transform: "translateX(-50%)" }
+                  : { top: "100%", marginTop: 4, left: "50%", transform: "translateX(-50%)" }),
+          }}
+        >
+          {component.designator}
+        </span>
+      )}
+    </div>
+  );
+};

@@ -409,6 +409,11 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
                                 <button
                                   key={item.id}
                                   type="button"
+                                  draggable
+                                  onDragStart={(e) => {
+                                    e.dataTransfer.setData("application/circuit-component", item.type);
+                                    e.dataTransfer.effectAllowed = "copy";
+                                  }}
                                   onClick={() => onSelectComponent(isSelected ? null : item)}
                                   aria-pressed={isSelected}
                                   style={{ borderColor: "var(--border-subtle)" }}

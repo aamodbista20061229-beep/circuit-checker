@@ -125,15 +125,23 @@ Components should automatically align with the engineering grid.
 
 ## 5. Central Canvas — Circuit Workspace
 
+> **Revision Note (2026-12-06):** The Dotted Schematic Workspace specification below supersedes the earlier square-grid visual direction.
+
 The central canvas is the primary working environment.
 
 It should provide an engineering-style drawing workspace with:
 
-- Fine square grid lines.
+- Evenly spaced logical dots instead of square grid lines, where each dot represents a valid logical snapping position (default logical grid spacing: 20 canvas units).
     
-- Stronger major grid lines.
+- Simultaneous alignment of component electrical terminals, ground terminals, junctions, wire endpoints, and future manual wire bends with logical dot positions—including both terminals of two-terminal components across 0°, 90°, 180°, and 270° rotations.
     
-- Adaptive grid appearance based on zoom.
+- Natural panning (dot pattern moves with the canvas) and zoom-scaled visual dot spacing without changing logical coordinates or snapping precision.
+    
+- Adaptive dot visibility at different zoom levels, without ever altering the logical grid.
+    
+- Strict separation between logical coordinates, visual background coordinates, and screen/client coordinates.
+    
+- Independent grid visibility and snap-to-grid controls, without silently altering existing saved component positions or electrical connections.
     
 - Component placement and movement.
     

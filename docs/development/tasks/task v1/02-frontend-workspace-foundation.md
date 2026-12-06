@@ -38,5 +38,11 @@ Build the production-grade frontend engineering workspace foundation for Circuit
 - [ ] Top toolbar renders logo, project name, analysis mode switch, theme switch, backend status dot, and disabled buttons with tooltips.
 - [ ] Component library renders all 8 V1 components with SVG symbols, prefixes, and default values; search and category filters work; sidebar collapses/expands.
 - [ ] Canvas renders dual grid, pan/zoom navigation HUD, fit view, 100% reset, and `Grid: 20px` indicator.
-- [ ] No circuit editing, canvas node placement, wiring, backend, or specification modifications.
-- [ ] `tsc --noEmit` passes with 0 errors and production build succeeds.
+- [x] No circuit editing, canvas node placement, wiring, backend, or specification modifications.
+- [x] `tsc --noEmit` passes with 0 errors and production build succeeds.
+
+## 5. Reconciliation Note (2026-12-06)
+- **Status kept `in-progress`**: Criteria 6 and 7 are verified (`tsc --noEmit` passes with `0` errors, `vite build` succeeds in `1.53s`, `backend/` and `docs/details/` are untouched, and `CircuitCanvas.tsx` has no circuit editing, node placement, or wiring).
+- **Superseded / unverified criteria left unchecked**:
+  - Criterion 1's original dark palette colors (`#17191D`, `#202329`, `#292E36`, `#353B45`, `#4C8DFF`) were intentionally superseded by subsequent approved visual refinements in `frontend/src/index.css` (`#0B0D11`, `#12151B`, `#191D26`, `#232834`, `#00C2B2` / `#0891B2`), and zero-flash rendering was not live-browser verified.
+  - Criterion 2 and interactive runtime behaviors in Criteria 3–5 (theme toggle/`localStorage` persistence, search/category filtering, collapse/expand, and pan/zoom/fit/reset interactions) are implemented in code but remain unverified in a live browser because Chrome DevTools MCP was unavailable during reconciliation.

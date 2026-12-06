@@ -1,0 +1,16 @@
+{
+  "name": "Circuit Checker Frontend (Docker)",
+  "dockerComposeFile": ["../compose.yaml"],
+  "service": "frontend",
+  "workspaceFolder": "/app",
+  "shutdownAction": "stopCompose",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode",
+        "bradlc.vscode-tailwindcss"
+      ]
+    }
+  }
+}
