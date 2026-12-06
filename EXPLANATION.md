@@ -195,3 +195,18 @@ git clone <repo-url>
 docker compose up --build -d
 ```
 Then open [http://localhost:5173](http://localhost:5173) in your browser.
+
+---
+
+## 10. File Dependencies & Co-Change Map
+When you modify one of the core files below, check its linked files so contracts stay in sync:
+
+| If you modify... | You must also check / update... | Why |
+|---|---|---|
+| `backend/app/schemas/components.py` or `circuit.py` | `frontend/src/types/circuit.ts`, `frontend/src/utils/circuitAdapter.ts`, `backend/app/engine/{graph,validation,netlist}.py` | Frontend `CircuitDocument` and backend engine must match field-for-field. |
+| `frontend/src/types/workspace.ts` or `data/componentCatalog.ts` | `frontend/src/utils/circuitAdapter.ts`, `frontend/src/components/symbols/SchematicSymbols.tsx`, `ComponentPropertiesPanel.tsx` | Catalog types, SI conversion, and SVG symbols must cover all 8 V1 types. |
+| `frontend/src/components/canvas/ComponentNode.tsx` | `frontend/src/utils/circuitAdapter.ts` (`getComponentDimensions`, `getTerminalPositions`), `SchematicSymbols.tsx` | Node bounding boxes (`80×40` / `40×40`) and SVG lead tips must align with `<Handle>`s. |
+| `frontend/src/hooks/useCircuitEditor.ts` | `frontend/src/components/canvas/CircuitCanvas.tsx`, `frontend/src/App.tsx` | Editor actions, undo/redo, and selection callbacks are wired through `App.tsx` to `CircuitCanvas.tsx`. |
+| `backend/app/db/models.py` | `backend/alembic/versions/`, `backend/app/schemas/api.py`, `backend/app/api/{workspaces,projects,simulation}.py` | ORM column changes require an Alembic migration and matching API schemas. |
+| `backend/app/engine/{mna,dc_solver,ac_solver,transient_solver}.py` | `backend/app/services/simulation_service.py`, `backend/app/verification/verifier.py`, `backend/tests/test_*_solver.py` | Solver result fields are serialized by `simulation_service.py` and compared by `verifier.py`. |
+| `backend/requirements.txt` or `frontend/package.json` | Rebuild Docker image (`docker compose up --build -d`) | Packages live inside the Docker images, not on the Windows host. |
