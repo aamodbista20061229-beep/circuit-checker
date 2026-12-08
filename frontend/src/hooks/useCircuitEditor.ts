@@ -1,6 +1,7 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type {
   BackendAnalysisMode,
+  CircuitComponent,
   CircuitDocument,
   EndpointRef,
   Junction,
@@ -12,10 +13,21 @@ import {
   applyDisplayParamsToComponent,
   createDefaultComponent,
   createEmptyCircuitDocument,
+  generateEntityId,
+  nextUniqueDesignator,
+  snapComponentCenterForTerminals,
   splitWireAtJunction,
 } from "../utils/circuitAdapter";
+import { SCHEMATIC_GRID_SIZE } from "../utils/canvasGeometry";
 
 export const MAX_HISTORY = 50;
+
+interface CircuitClipboard {
+  components: CircuitComponent[];
+  junctions: Junction[];
+  connections: WireConnection[];
+  pasteCount: number;
+}
 
 interface EditorHistory {
   past: CircuitDocument[];
@@ -41,8 +53,65 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
     present: initialDoc ?? createEmptyCircuitDocument(),
     future: [],
   }));
-  const [selectedComponentId, setSelectedComponentId] = useState<string | null>(null);
-  const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(null);
+  const [selectedNodeIds, setSelectedNodeIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [selectedEdgeIds, setSelectedEdgeIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [clipboard, setClipboard] = useState<CircuitClipboard | null>(null);
+
+  // Derived exclusive accessors
+  const selectedComponentId = useMemo(() => {
+    if (selectedNodeIds.size !== 1) return null;
+    const id = Array.from(selectedNodeIds)[0];
+    return history.present.components.some((c) => c.id === id) ? id : null;
+  }, [selectedNodeIds, history.present.components]);
+
+  const selectedJunctionId = useMemo(() => {
+    if (selectedNodeIds.size !== 1) return null;
+    const id = Array.from(selectedNodeIds)[0];
+    return history.present.junctions.some((j) => j.id === id) ? id : null;
+  }, [selectedNodeIds, history.present.junctions]);
+
+  const selectedConnectionId = useMemo(() => {
+    if (selectedEdgeIds.size !== 1) return null;
+    const id = Array.from(selectedEdgeIds)[0];
+    return history.present.connections.some((w) => w.id === id) ? id : null;
+  }, [selectedEdgeIds, history.present.connections]);
+
+  const selectAll = useCallback(() => {
+    const allNodeIds = new Set<string>([
+      ...history.present.components.map((c) => c.id),
+      ...history.present.junctions.map((j) => j.id),
+    ]);
+    const allEdgeIds = new Set<string>(history.present.connections.map((w) => w.id));
+    setSelectedNodeIds(allNodeIds);
+    setSelectedEdgeIds(allEdgeIds);
+  }, [history.present.components, history.present.junctions, history.present.connections]);
+
+  const selectElements = useCallback(
+    (nodeIds: Iterable<string>, edgeIds: Iterable<string> = []) => {
+      setSelectedNodeIds(new Set(nodeIds));
+      setSelectedEdgeIds(new Set(edgeIds));
+    },
+    [],
+  );
+
+  const clearSelection = useCallback(() => {
+    setSelectedNodeIds(new Set());
+    setSelectedEdgeIds(new Set());
+  }, []);
+
+  const setSelectedComponentId = useCallback((id: string | null) => {
+    setSelectedNodeIds(id ? new Set([id]) : new Set());
+    if (id) {
+      setSelectedEdgeIds(new Set());
+    }
+  }, []);
+
+  const setSelectedConnectionId = useCallback((id: string | null) => {
+    setSelectedEdgeIds(id ? new Set([id]) : new Set());
+    if (id) {
+      setSelectedNodeIds(new Set());
+    }
+  }, []);
 
   const commit = useCallback((updater: (doc: CircuitDocument) => CircuitDocument) => {
     setHistory((prev) => {
@@ -77,20 +146,26 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
   }, []);
 
   const placeComponent = useCallback(
-    (catalogType: ComponentType, position: Position, idOverride?: string) => {
+    (
+      catalogType: ComponentType,
+      position: Position,
+      idOverride?: string,
+      selectOnPlace = true,
+      rotation = 0,
+    ) => {
       let createdId = "";
       commit((doc) => {
-        const comp = createDefaultComponent(catalogType, position, doc.components, idOverride);
+        const comp = createDefaultComponent(catalogType, position, doc.components, idOverride, rotation);
         createdId = comp.id;
         return { ...doc, components: [...doc.components, comp] };
       });
-      if (createdId) {
+      if (createdId && selectOnPlace) {
         setSelectedComponentId(createdId);
         setSelectedConnectionId(null);
       }
       return createdId;
     },
-    [commit],
+    [commit, setSelectedComponentId, setSelectedConnectionId],
   );
 
   const moveComponent = useCallback(
@@ -115,17 +190,26 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
   );
 
   const rotateComponent = useCallback(
-    (componentId: string, deltaDeg = 90) => {
+    (componentId: string, deltaDeg = 90, snap = true) => {
       commit((doc) => ({
         ...doc,
         components: doc.components.map((c) => {
           if (c.id !== componentId) return c;
           const prevRot = c.visual?.rotation ?? 0;
           const nextRot = ((prevRot + deltaDeg) % 360 + 360) % 360;
+          const currentPos = c.visual?.position ?? { x: 0, y: 0 };
+          const finalPos = snap
+            ? snapComponentCenterForTerminals(
+                c.type,
+                currentPos,
+                nextRot,
+                SCHEMATIC_GRID_SIZE,
+              )
+            : currentPos;
           return {
             ...c,
             visual: {
-              position: c.visual?.position ?? { x: 0, y: 0 },
+              position: finalPos,
               rotation: nextRot,
               label_visible: c.visual?.label_visible ?? true,
             },
@@ -159,7 +243,12 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
             !(w.target.kind === "terminal" && w.target.component_id === componentId),
         ),
       }));
-      setSelectedComponentId((prev) => (prev === componentId ? null : prev));
+      setSelectedNodeIds((prev) => {
+        if (!prev.has(componentId)) return prev;
+        const next = new Set(prev);
+        next.delete(componentId);
+        return next;
+      });
     },
     [commit],
   );
@@ -194,7 +283,12 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
         ...doc,
         connections: doc.connections.filter((w) => w.id !== connectionId),
       }));
-      setSelectedConnectionId((prev) => (prev === connectionId ? null : prev));
+      setSelectedEdgeIds((prev) => {
+        if (!prev.has(connectionId)) return prev;
+        const next = new Set(prev);
+        next.delete(connectionId);
+        return next;
+      });
     },
     [commit],
   );
@@ -234,7 +328,12 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
             !(w.target.kind === "junction" && w.target.junction_id === junctionId),
         ),
       }));
-      setSelectedComponentId((prev) => (prev === junctionId ? null : prev));
+      setSelectedNodeIds((prev) => {
+        if (!prev.has(junctionId)) return prev;
+        const next = new Set(prev);
+        next.delete(junctionId);
+        return next;
+      });
     },
     [commit],
   );
@@ -271,14 +370,203 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
     [commit],
   );
 
+  const copySelection = useCallback(() => {
+    if (selectedNodeIds.size === 0 && selectedEdgeIds.size === 0) {
+      return false;
+    }
+
+    const doc = history.present;
+    const copiedComponents = doc.components
+      .filter((c) => selectedNodeIds.has(c.id))
+      .map((c) => JSON.parse(JSON.stringify(c)) as CircuitComponent);
+
+    const copiedJunctions = doc.junctions
+      .filter((j) => selectedNodeIds.has(j.id))
+      .map((j) => JSON.parse(JSON.stringify(j)) as Junction);
+
+    const copiedNodeIdSet = new Set<string>([
+      ...copiedComponents.map((c) => c.id),
+      ...copiedJunctions.map((j) => j.id),
+    ]);
+
+    // Copy wires ONLY if BOTH endpoints are inside the copied set (no dangling wires)
+    const copiedConnections = doc.connections
+      .filter((w) => {
+        const sourceIn =
+          w.source.kind === "terminal"
+            ? copiedNodeIdSet.has(w.source.component_id)
+            : copiedNodeIdSet.has(w.source.junction_id);
+        const targetIn =
+          w.target.kind === "terminal"
+            ? copiedNodeIdSet.has(w.target.component_id)
+            : copiedNodeIdSet.has(w.target.junction_id);
+        return sourceIn && targetIn;
+      })
+      .map((w) => JSON.parse(JSON.stringify(w)) as WireConnection);
+
+    if (copiedComponents.length === 0 && copiedJunctions.length === 0) {
+      return false;
+    }
+
+    setClipboard({
+      components: copiedComponents,
+      junctions: copiedJunctions,
+      connections: copiedConnections,
+      pasteCount: 1,
+    });
+    return true;
+  }, [selectedNodeIds, selectedEdgeIds, history.present]);
+
+  const pasteClipboard = useCallback(() => {
+    if (!clipboard || (clipboard.components.length === 0 && clipboard.junctions.length === 0)) {
+      return false;
+    }
+
+    const currentDoc = history.present;
+    const delta = 20 * clipboard.pasteCount;
+    const existingIds = new Set<string>([
+      ...currentDoc.components.map((c) => c.id),
+      ...currentDoc.junctions.map((j) => j.id),
+      ...currentDoc.connections.map((w) => w.id),
+    ]);
+
+    const accumulatedComponents = [...currentDoc.components];
+    const idMap = new Map<string, string>();
+    const terminalMap = new Map<string, string>();
+
+    // 1. Duplicate components with fresh IDs, sequential designators, and translated coordinates
+    const newComponents: CircuitComponent[] = clipboard.components.map((oldComp) => {
+      const freshDesignator = nextUniqueDesignator(oldComp.type, accumulatedComponents);
+      const freshId = generateEntityId("comp", freshDesignator.toLowerCase(), existingIds);
+      existingIds.add(freshId);
+      idMap.set(oldComp.id, freshId);
+
+      const freshTerminals = oldComp.terminals.map((t, idx) => {
+        const termSuffix = oldComp.type === "ground" ? "gnd" : `${idx + 1}`;
+        const freshTermId = `${freshId}_${termSuffix}`;
+        terminalMap.set(t.id, freshTermId);
+        return {
+          ...t,
+          id: freshTermId,
+        };
+      });
+
+      const translatedPos: Position = {
+        x: (oldComp.visual?.position.x ?? 0) + delta,
+        y: (oldComp.visual?.position.y ?? 0) + delta,
+      };
+
+      const pasted: CircuitComponent = {
+        ...JSON.parse(JSON.stringify(oldComp)),
+        id: freshId,
+        designator: freshDesignator,
+        terminals: freshTerminals,
+        visual: oldComp.visual
+          ? {
+              ...oldComp.visual,
+              position: translatedPos,
+            }
+          : null,
+      };
+
+      accumulatedComponents.push(pasted);
+      return pasted;
+    });
+
+    // 2. Duplicate junctions with fresh IDs and translated coordinates
+    const newJunctions: Junction[] = clipboard.junctions.map((oldJunc) => {
+      const freshJId = generateEntityId("junc", undefined, existingIds);
+      existingIds.add(freshJId);
+      idMap.set(oldJunc.id, freshJId);
+
+      const translatedPos: Position | null = oldJunc.position
+        ? {
+            x: oldJunc.position.x + delta,
+            y: oldJunc.position.y + delta,
+          }
+        : null;
+
+      return {
+        id: freshJId,
+        position: translatedPos,
+      };
+    });
+
+    // 3. Duplicate and remap internal connections with translated waypoints
+    const newConnections: WireConnection[] = clipboard.connections.map((oldConn) => {
+      const freshWireId = generateEntityId("wire", undefined, existingIds);
+      existingIds.add(freshWireId);
+
+      const remapEndpoint = (ref: EndpointRef): EndpointRef => {
+        if (ref.kind === "terminal") {
+          return {
+            kind: "terminal",
+            component_id: idMap.get(ref.component_id) ?? ref.component_id,
+            terminal_id: terminalMap.get(ref.terminal_id) ?? ref.terminal_id,
+          };
+        }
+        return {
+          kind: "junction",
+          junction_id: idMap.get(ref.junction_id) ?? ref.junction_id,
+        };
+      };
+
+      return {
+        id: freshWireId,
+        source: remapEndpoint(oldConn.source),
+        target: remapEndpoint(oldConn.target),
+        waypoints: (oldConn.waypoints ?? []).map((wp) => ({
+          x: wp.x + delta,
+          y: wp.y + delta,
+        })),
+      };
+    });
+
+    // Commit all changes in a single undo step
+    commit((doc) => ({
+      ...doc,
+      components: [...doc.components, ...newComponents],
+      junctions: [...doc.junctions, ...newJunctions],
+      connections: [...doc.connections, ...newConnections],
+    }));
+
+    // Update selection to the newly pasted elements
+    const pastedNodeIds = new Set<string>([
+      ...newComponents.map((c) => c.id),
+      ...newJunctions.map((j) => j.id),
+    ]);
+    const pastedEdgeIds = new Set<string>(newConnections.map((w) => w.id));
+    setSelectedNodeIds(pastedNodeIds);
+    setSelectedEdgeIds(pastedEdgeIds);
+
+    // Increment pasteCount for subsequent cascade paste without mutating clipboard items
+    setClipboard((prev) => (prev ? { ...prev, pasteCount: prev.pasteCount + 1 } : null));
+    return true;
+  }, [clipboard, history.present, commit]);
+
+  const canPaste = Boolean(
+    clipboard && (clipboard.components.length > 0 || clipboard.junctions.length > 0),
+  );
+
   return {
     circuit: history.present,
     canUndo: history.past.length > 0,
     canRedo: history.future.length > 0,
+    selectedNodeIds,
+    selectedEdgeIds,
     selectedComponentId,
+    selectedJunctionId,
     selectedConnectionId,
+    setSelectedNodeIds,
+    setSelectedEdgeIds,
     setSelectedComponentId,
     setSelectedConnectionId,
+    selectAll,
+    selectElements,
+    clearSelection,
+    canPaste,
+    copySelection,
+    pasteClipboard,
     undo,
     redo,
     placeComponent,

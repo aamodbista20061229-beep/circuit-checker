@@ -96,8 +96,19 @@ export function buildCanvasMenuItems(actions: {
   onUndo: () => void;
   onRedo: () => void;
   onFitView: () => void;
+  onSelectAll?: () => void;
 }): ContextMenuItem[] {
-  return [
+  const items: ContextMenuItem[] = [];
+
+  if (actions.onSelectAll) {
+    items.push({
+      id: "canvas-select-all",
+      label: "Select All",
+      onSelect: actions.onSelectAll,
+    });
+  }
+
+  items.push(
     {
       id: "canvas-undo",
       label: "Undo",
@@ -117,7 +128,9 @@ export function buildCanvasMenuItems(actions: {
       label: "Fit View",
       onSelect: actions.onFitView,
     },
-  ];
+  );
+
+  return items;
 }
 
 function getEnabledIndices(items: ContextMenuItem[]): number[] {
@@ -296,11 +309,10 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
             item.onSelect();
             onClose();
           }}
-          className={`group w-full px-3 py-1.5 flex items-center justify-between gap-6 text-left text-[12px] transition-colors disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[var(--hover-bg)] focus-visible:bg-[var(--hover-bg)] focus-visible:outline-none hover:text-[var(--hover-text)] focus-visible:text-[var(--hover-text)] ${
-            item.danger
-              ? "text-[var(--status-danger)]"
-              : "text-[var(--text-primary)]"
-          }`}
+          className={`group w-full px-3 py-1.5 flex items-center justify-between gap-6 text-left text-[12px] transition-colors disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[var(--hover-bg)] focus-visible:bg-[var(--hover-bg)] focus-visible:outline-none hover:text-[var(--hover-text)] focus-visible:text-[var(--hover-text)] ${item.danger
+            ? "text-[var(--status-danger)]"
+            : "text-[var(--text-primary)]"
+            }`}
         >
           <span>{item.label}</span>
           {item.shortcut && (

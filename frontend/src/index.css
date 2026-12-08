@@ -63,6 +63,8 @@
 
   --grid-minor: rgba(255, 255, 255, 0.035);
   --grid-major: rgba(255, 255, 255, 0.085);
+  --canvas-dot-minor: rgba(255, 255, 255, 0.12);
+  --canvas-dot-major: rgba(255, 255, 255, 0.32);
   --canvas-bg: #0B0D11;
 
   --tooltip-bg: #161B24;
@@ -116,6 +118,8 @@
 
   --grid-minor: rgba(15, 23, 42, 0.04);
   --grid-major: rgba(15, 23, 42, 0.085);
+  --canvas-dot-minor: rgba(15, 23, 42, 0.12);
+  --canvas-dot-major: rgba(15, 23, 42, 0.32);
   --canvas-bg: #FFFFFF;
 
   --tooltip-bg: #0F172A;

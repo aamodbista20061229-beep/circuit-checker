@@ -15,7 +15,11 @@ import type {
   ComponentParameters,
   ComponentType,
 } from "../types/workspace";
-import { distanceSquaredToSegment, rotatePoint2D } from "./canvasGeometry";
+import {
+  distanceSquaredToSegment,
+  rotatePoint2D,
+  SCHEMATIC_GRID_SIZE,
+} from "./canvasGeometry";
 
 const CATALOG_TO_BACKEND: Record<ComponentType, BackendComponentType> = {
   RESISTOR: "resistor",
@@ -105,6 +109,22 @@ export function createEmptyCircuitDocument(name = "Untitled Circuit"): CircuitDo
   };
 }
 
+export function generateEntityId(
+  prefix: "comp" | "junc" | "wire",
+  discriminator?: string,
+  existingIds?: ReadonlySet<string>,
+): string {
+  let candidate: string;
+  do {
+    const rand = Math.random().toString(36).slice(2, 8);
+    const ts = Date.now().toString(36);
+    candidate = discriminator
+      ? `${prefix}_${discriminator}_${rand}`
+      : `${prefix}_${ts}_${rand}`;
+  } while (existingIds && existingIds.has(candidate));
+  return candidate;
+}
+
 export function nextUniqueDesignator(
   type: BackendComponentType,
   existing: CircuitComponent[],
@@ -123,11 +143,12 @@ export function createDefaultComponent(
   position: Position,
   existing: CircuitComponent[],
   idOverride?: string,
+  rotation = 0,
 ): CircuitComponent {
   const bType = CATALOG_TO_BACKEND[catalogType];
   const designator = nextUniqueDesignator(bType, existing);
   const id = idOverride ?? `comp_${designator.toLowerCase()}_${Math.random().toString(36).slice(2, 7)}`;
-  const visual = { position, rotation: 0, label_visible: true };
+  const visual = { position, rotation, label_visible: true };
 
   if (bType === "ground") {
     return {
@@ -243,9 +264,23 @@ export function applyDisplayParamsToComponent(
 
 export function projectCircuitToReactFlow(
   doc: CircuitDocument,
-  selectedComponentId: string | null,
-  selectedConnectionId: string | null,
+  selectedNodeIds: ReadonlySet<string> | string | null,
+  selectedEdgeIds: ReadonlySet<string> | string | null,
 ): { nodes: Node[]; edges: Edge[] } {
+  const nodeSelectionSet: ReadonlySet<string> =
+    selectedNodeIds instanceof Set
+      ? selectedNodeIds
+      : typeof selectedNodeIds === "string"
+      ? new Set([selectedNodeIds])
+      : new Set();
+
+  const edgeSelectionSet: ReadonlySet<string> =
+    selectedEdgeIds instanceof Set
+      ? selectedEdgeIds
+      : typeof selectedEdgeIds === "string"
+      ? new Set([selectedEdgeIds])
+      : new Set();
+
   const wireSegments: Segment[] = [];
   for (const conn of doc.connections) {
     const getPos = (ref: typeof conn.source): Position | null => {
@@ -273,7 +308,7 @@ export function projectCircuitToReactFlow(
       id: comp.id,
       type: "circuitComponent",
       position: comp.visual?.position ?? { x: 0, y: 0 },
-      selected: comp.id === selectedComponentId,
+      selected: nodeSelectionSet.has(comp.id),
       data: { component: comp, labelSide: side },
     };
   });
@@ -282,7 +317,7 @@ export function projectCircuitToReactFlow(
     id: junc.id,
     type: "circuitJunction",
     position: junc.position ?? { x: 0, y: 0 },
-    selected: junc.id === selectedComponentId,
+    selected: nodeSelectionSet.has(junc.id),
     data: { junction: junc },
   }));
 
@@ -299,7 +334,7 @@ export function projectCircuitToReactFlow(
       sourceHandle,
       target,
       targetHandle,
-      selected: conn.id === selectedConnectionId,
+      selected: edgeSelectionSet.has(conn.id),
       data: { connection: conn },
     };
   });
@@ -307,7 +342,7 @@ export function projectCircuitToReactFlow(
   return { nodes: [...compNodes, ...juncNodes], edges };
 }
 
-export function snapToGrid(pos: Position, gridSize = 20): Position {
+export function snapToGrid(pos: Position, gridSize = SCHEMATIC_GRID_SIZE): Position {
   return {
     x: Math.round(pos.x / gridSize) * gridSize,
     y: Math.round(pos.y / gridSize) * gridSize,
@@ -474,7 +509,7 @@ export function snapComponentCenterForTerminals(
   type: BackendComponentType,
   center: Position,
   rotation: number,
-  gridSize = 20,
+  gridSize = SCHEMATIC_GRID_SIZE,
 ): Position {
   const t0 = getTerminalPositions(type, center, rotation)[0];
   const t0Snapped = snapToGrid(t0, gridSize);

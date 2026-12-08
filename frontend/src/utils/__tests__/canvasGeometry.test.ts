@@ -6,6 +6,10 @@ import {
   flowToScreen,
   rotatePoint2D,
   screenToFlow,
+  calculateDotPattern,
+  getDotVisibilityAndRadius,
+  SCHEMATIC_GRID_SIZE,
+  SCHEMATIC_MAJOR_GRID,
 } from "../canvasGeometry";
 
 describe("canvasGeometry", () => {
@@ -105,6 +109,95 @@ describe("canvasGeometry", () => {
     expect(closestPointOnSvgPath(path, { x: 20, y: 30 })).toEqual({
       x: 20,
       y: 30,
+    });
+  });
+
+  describe("calculateDotPattern", () => {
+    it("computes pattern spacing proportional to zoom", () => {
+      const pattern1 = calculateDotPattern({ x: 0, y: 0, zoom: 1.0 }, SCHEMATIC_GRID_SIZE);
+      expect(pattern1.spacing).toBe(20);
+      expect(pattern1.dotCenterX).toBe(10);
+      expect(pattern1.dotCenterY).toBe(10);
+
+      const pattern2 = calculateDotPattern({ x: 50, y: -30, zoom: 1.5 }, SCHEMATIC_GRID_SIZE);
+      expect(pattern2.spacing).toBe(30);
+      expect(pattern2.dotCenterX).toBe(15);
+      expect(pattern2.dotCenterY).toBe(15);
+    });
+
+    it("ensures logical grid positions land exactly on dot centers in screen space", () => {
+      const testCases = [
+        { viewport: { x: 0, y: 0, zoom: 1.0 }, logical: { x: 60, y: 100 } },
+        { viewport: { x: 17, y: -23, zoom: 1.0 }, logical: { x: -40, y: 80 } },
+        { viewport: { x: 125.75, y: -84.2, zoom: 1.5 }, logical: { x: 120, y: 200 } },
+        { viewport: { x: -350, y: 480, zoom: 0.65 }, logical: { x: 400, y: -600 } },
+      ];
+
+      for (const { viewport, logical } of testCases) {
+        const pattern = calculateDotPattern(viewport, SCHEMATIC_GRID_SIZE);
+        const screenX = logical.x * viewport.zoom + viewport.x;
+        const screenY = logical.y * viewport.zoom + viewport.y;
+
+        // In SVG userSpaceOnUse with pattern x=originX, y=originY:
+        // Relative coordinate inside pattern tile is ((screen - origin) % spacing)
+        const modulo = (v: number, m: number) => ((v % m) + m) % m;
+        const tileOffsetScreenX = modulo(screenX - pattern.originX, pattern.spacing);
+        const tileOffsetScreenY = modulo(screenY - pattern.originY, pattern.spacing);
+
+        expect(tileOffsetScreenX).toBeCloseTo(pattern.dotCenterX, 5);
+        expect(tileOffsetScreenY).toBeCloseTo(pattern.dotCenterY, 5);
+      }
+    });
+
+    it("works identically for major grid (100 units)", () => {
+      const viewport = { x: -55, y: 130, zoom: 1.25 };
+      const pattern = calculateDotPattern(viewport, SCHEMATIC_MAJOR_GRID);
+      expect(pattern.spacing).toBe(125);
+
+      const screenX = 300 * viewport.zoom + viewport.x; // 300 is a multiple of 100
+      const modulo = (v: number, m: number) => ((v % m) + m) % m;
+      const tileOffsetX = modulo(screenX - pattern.originX, pattern.spacing);
+      expect(tileOffsetX).toBeCloseTo(pattern.dotCenterX, 5);
+    });
+  });
+
+  describe("getDotVisibilityAndRadius", () => {
+    it("renders minor dots fully visible at zoom >= 0.75", () => {
+      const at100 = getDotVisibilityAndRadius(1.0);
+      expect(at100.showMinor).toBe(true);
+      expect(at100.minorOpacity).toBe(1);
+      expect(at100.showMajor).toBe(true);
+
+      const at75 = getDotVisibilityAndRadius(0.75);
+      expect(at75.showMinor).toBe(true);
+      expect(at75.minorOpacity).toBe(1);
+    });
+
+    it("fades minor dots linearly between zoom 0.75 and 0.40", () => {
+      const mid = getDotVisibilityAndRadius((0.75 + 0.40) / 2);
+      expect(mid.showMinor).toBe(true);
+      expect(mid.minorOpacity).toBeCloseTo(0.5, 2);
+    });
+
+    it("hides minor dots at zoom <= 0.40", () => {
+      const at40 = getDotVisibilityAndRadius(0.40);
+      expect(at40.minorOpacity).toBe(0);
+      expect(at40.showMinor).toBe(false);
+
+      const at20 = getDotVisibilityAndRadius(0.20);
+      expect(at20.minorOpacity).toBe(0);
+      expect(at20.showMinor).toBe(false);
+      expect(at20.showMajor).toBe(true); // Major dots remain visible
+    });
+
+    it("clamps radii to comfortable screen ranges across zoom 0.2 to 3.0", () => {
+      const minZoom = getDotVisibilityAndRadius(0.2);
+      expect(minZoom.minorRadius).toBeGreaterThanOrEqual(0.9);
+      expect(minZoom.majorRadius).toBeGreaterThanOrEqual(1.5);
+
+      const maxZoom = getDotVisibilityAndRadius(3.0);
+      expect(maxZoom.minorRadius).toBeLessThanOrEqual(1.3);
+      expect(maxZoom.majorRadius).toBeLessThanOrEqual(2.3);
     });
   });
 });

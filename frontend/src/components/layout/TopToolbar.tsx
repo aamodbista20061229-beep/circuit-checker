@@ -3,6 +3,7 @@ import { AnalysisMode } from "../../types/workspace";
 import { useTheme } from "../../context/ThemeContext";
 import { Tooltip } from "../ui/Tooltip";
 import { LivingLogo } from "./LivingLogo";
+import { AnalysisModeDropdown } from "./AnalysisModeDropdown";
 
 interface TopToolbarProps {
   analysisMode: AnalysisMode;
@@ -198,52 +199,12 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         </div>
       </div>
 
-      {/* Center Section: Analysis Mode Selector & Primary Simulation Action */}
+      {/* Center Section: Primary Analysis & Simulation Action */}
       <div className="flex items-center gap-2">
-        <div
-          role="group"
-          aria-label="Analysis Mode"
-          className="flex items-center p-0.5 border text-xs font-medium"
-          style={{
-            borderRadius: "var(--radius-card)",
-            backgroundColor: "var(--bg-inset)",
-            borderColor: "var(--border-subtle)",
-          }}
-        >
-          {(["DC", "AC", "Transient"] as AnalysisMode[]).map((mode) => {
-            const isActive = analysisMode === mode;
-            return (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => onAnalysisModeChange(mode)}
-                aria-pressed={isActive}
-                className={`relative px-2.5 sm:px-3 py-1 rounded-[var(--radius-control)] text-[12px] flex items-center gap-1.5 cb-focus-ring cursor-pointer ${
-                  isActive
-                    ? "font-semibold shadow-xs"
-                    : "cb-ghost-btn font-medium"
-                }`}
-                style={
-                  isActive
-                    ? {
-                        backgroundColor: "var(--bg-elevated)",
-                        color: "var(--text-primary)",
-                        boxShadow: "inset 0 0 0 1px var(--border-strong)",
-                      }
-                    : undefined
-                }
-              >
-                {isActive && (
-                  <span
-                    className="w-1.5 h-1.5 rounded-full shrink-0"
-                    style={{ backgroundColor: "var(--accent-primary)" }}
-                  />
-                )}
-                <span>{mode}</span>
-              </button>
-            );
-          })}
-        </div>
+        <AnalysisModeDropdown
+          analysisMode={analysisMode}
+          onAnalysisModeChange={onAnalysisModeChange}
+        />
 
         {/* Primary Simulation CTA (Disabled until solver integration phase) */}
         <Tooltip

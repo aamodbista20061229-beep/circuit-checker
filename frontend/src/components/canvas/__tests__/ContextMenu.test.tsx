@@ -51,23 +51,30 @@ describe("context menu item builders", () => {
     ]);
   });
 
-  it("disables unavailable canvas history actions", () => {
+  it("disables unavailable canvas history actions and includes Select All when provided", () => {
+    const onSelectAll = vi.fn();
     const items = buildCanvasMenuItems({
       canUndo: false,
       canRedo: true,
       onUndo: noop,
       onRedo: noop,
       onFitView: noop,
+      onSelectAll,
     });
 
     expect(items.map((item) => item.label)).toEqual([
+      "Select All",
       "Undo",
       "Redo",
       "Fit View",
     ]);
-    expect(items[0].disabled).toBe(true);
-    expect(items[1].disabled).toBe(false);
-    expect(items[2].disabled).toBeFalsy();
+    expect(items[0].disabled).toBeFalsy();
+    expect(items[1].disabled).toBe(true);
+    expect(items[2].disabled).toBe(false);
+    expect(items[3].disabled).toBeFalsy();
+
+    items[0].onSelect();
+    expect(onSelectAll).toHaveBeenCalledTimes(1);
   });
 });
 

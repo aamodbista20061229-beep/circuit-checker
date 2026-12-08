@@ -15,7 +15,9 @@ import {
 
 const WorkspaceApp: React.FC = () => {
   const [analysisMode, setAnalysisMode] = useState<AnalysisMode>("DC");
-  const [catalogSelection, setCatalogSelection] = useState<ComponentCatalogItem | null>(null);
+  const [activePlacementItem, setActivePlacementItem] = useState<ComponentCatalogItem | null>(null);
+  const [placementRotation, setPlacementRotation] = useState<number>(0);
+  const [isPropertiesOpen, setIsPropertiesOpen] = useState<boolean>(false);
   const editor = useCircuitEditor();
 
   const selectedInstance = useMemo(
@@ -28,15 +30,15 @@ const WorkspaceApp: React.FC = () => {
       const catType = toCatalogType(selectedInstance.type);
       return COMPONENT_CATALOG.find((item) => item.type === catType) ?? null;
     }
-    return catalogSelection;
-  }, [selectedInstance, catalogSelection]);
+    return null;
+  }, [selectedInstance]);
 
   const currentParams = useMemo(() => {
     if (selectedInstance) {
       return componentToDisplayParams(selectedInstance);
     }
-    return catalogSelection?.defaultParams;
-  }, [selectedInstance, catalogSelection]);
+    return undefined;
+  }, [selectedInstance]);
 
   const handleAnalysisModeChange = (mode: AnalysisMode) => {
     setAnalysisMode(mode);
@@ -61,13 +63,53 @@ const WorkspaceApp: React.FC = () => {
           circuit={editor.circuit}
           selectedCatalogItem={selectedCatalogItem}
           selectedComponentId={editor.selectedComponentId}
+          selectedJunctionId={editor.selectedJunctionId}
           selectedConnectionId={editor.selectedConnectionId}
+          selectedNodeIds={editor.selectedNodeIds}
+          selectedEdgeIds={editor.selectedEdgeIds}
           selectedParams={currentParams}
+          activePlacementItem={activePlacementItem}
+          placementRotation={placementRotation}
+          onSetPlacementRotation={setPlacementRotation}
+          onClearPlacementMode={() => {
+            setActivePlacementItem(null);
+            setPlacementRotation(0);
+          }}
+          onSetPlacementItem={(item) => {
+            setActivePlacementItem(item);
+            setPlacementRotation(0);
+          }}
+          isPropertiesOpen={isPropertiesOpen}
+          onCloseProperties={() => {
+            setIsPropertiesOpen(false);
+          }}
+          onOpenProperties={() => {
+            if (editor.selectedComponentId) {
+              setIsPropertiesOpen(true);
+            }
+          }}
           onSelectNode={(id) => {
             editor.setSelectedComponentId(id);
-            if (id) setCatalogSelection(null);
+            if (id) {
+              setIsPropertiesOpen(true);
+              setActivePlacementItem(null);
+            } else {
+              setIsPropertiesOpen(false);
+            }
           }}
-          onSelectEdge={editor.setSelectedConnectionId}
+          onSelectEdge={(id) => {
+            editor.setSelectedConnectionId(id);
+            if (id) {
+              setIsPropertiesOpen(false);
+              setActivePlacementItem(null);
+            }
+          }}
+          onSelectNodes={editor.setSelectedNodeIds}
+          onSelectEdges={editor.setSelectedEdgeIds}
+          onSelectAll={editor.selectAll}
+          onCopySelection={editor.copySelection}
+          onPasteClipboard={editor.pasteClipboard}
+          canPaste={editor.canPaste}
           onPlaceComponent={editor.placeComponent}
           onMoveComponent={editor.moveComponent}
           onMoveJunction={editor.moveJunction}
@@ -84,7 +126,7 @@ const WorkspaceApp: React.FC = () => {
           }}
           onClearSelectedComponent={() => {
             editor.setSelectedComponentId(null);
-            setCatalogSelection(null);
+            setIsPropertiesOpen(false);
           }}
           canUndo={editor.canUndo}
           canRedo={editor.canRedo}
@@ -92,12 +134,11 @@ const WorkspaceApp: React.FC = () => {
           onRedo={editor.redo}
         />
         <ComponentLibrary
-          selectedComponent={catalogSelection}
+          activePlacementItem={activePlacementItem}
+          selectedComponent={activePlacementItem}
           onSelectComponent={(item) => {
-            setCatalogSelection(item);
-            if (item) {
-              editor.placeComponent(item.type, { x: 320, y: 220 });
-            }
+            setActivePlacementItem((prev) => (prev?.id === item?.id ? null : item));
+            setPlacementRotation(0);
           }}
         />
       </div>

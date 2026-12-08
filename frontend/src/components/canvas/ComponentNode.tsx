@@ -39,7 +39,7 @@ export const ComponentNode: React.FC<NodeProps> = ({ id, data, selected }) => {
 
   return (
     <div
-      className="relative select-none transition-all"
+      className="relative select-none"
       style={{
         width,
         height,
@@ -93,9 +93,8 @@ export const ComponentNode: React.FC<NodeProps> = ({ id, data, selected }) => {
 
       {component.visual?.label_visible !== false && (
         <span
-          className={`absolute text-[10px] font-mono font-semibold leading-none whitespace-nowrap transition-all duration-100 ${
-            selected ? "pointer-events-auto" : "pointer-events-none"
-          }`}
+          className={`absolute text-[10px] font-mono font-semibold leading-none whitespace-nowrap transition-all duration-100 ${selected ? "pointer-events-auto" : "pointer-events-none"
+            }`}
           style={{
             color: "var(--text-primary)",
             paintOrder: "stroke fill",

@@ -8,10 +8,74 @@
 
 import type { Position } from "../types/circuit";
 
+export const SCHEMATIC_GRID_SIZE = 20;
+export const SCHEMATIC_MAJOR_GRID = 100;
+
 export interface ViewportTransform {
   x: number;
   y: number;
   zoom: number;
+}
+
+export interface DotPattern {
+  spacing: number;
+  originX: number;
+  originY: number;
+  dotCenterX: number;
+  dotCenterY: number;
+}
+
+/**
+ * Compute the userSpaceOnUse SVG pattern spacing and phase origin such that
+ * pattern dot centers land precisely on (logical * zoom + viewportOffset)
+ * in screen space for any logical coordinate that is a multiple of logicalSpacing.
+ */
+export function calculateDotPattern(
+  viewport: ViewportTransform,
+  logicalSpacing: number,
+): DotPattern {
+  const zoom = viewport.zoom || 1;
+  const spacing = logicalSpacing * zoom;
+  const modulo = (val: number, mod: number) => ((val % mod) + mod) % mod;
+  return {
+    spacing,
+    originX: modulo(viewport.x - spacing / 2, spacing),
+    originY: modulo(viewport.y - spacing / 2, spacing),
+    dotCenterX: spacing / 2,
+    dotCenterY: spacing / 2,
+  };
+}
+
+export interface DotVisibilityAndRadius {
+  minorOpacity: number;
+  minorRadius: number;
+  majorRadius: number;
+  showMinor: boolean;
+  showMajor: boolean;
+}
+
+/**
+ * Determine adaptive dot visibility and screen-clamped dot radii.
+ *
+ * - Minor dots (20-unit grid): fully visible (opacity 1.0) above zoom 0.75,
+ *   fades linearly between 0.75 and 0.40, completely hidden below 0.40.
+ * - Major dots (100-unit grid): always visible down to min zoom (0.20),
+ *   providing comfortable 20px screen intervals at 0.20 zoom without crowding.
+ * - Screen-space radii are clamped to keep dots crisp without ballooning or vanishing.
+ */
+export function getDotVisibilityAndRadius(zoom: number): DotVisibilityAndRadius {
+  const z = Math.max(0.1, zoom || 1);
+  const minorOpacity = z >= 0.75 ? 1 : z <= 0.4 ? 0 : (z - 0.4) / (0.75 - 0.4);
+  const minorRadius = Math.max(0.9, Math.min(1.3, 1.0 + (z - 1) * 0.15));
+  const majorRadius = Math.max(1.5, Math.min(2.3, 1.8 + (z - 1) * 0.2));
+
+  return {
+    minorOpacity,
+    minorRadius,
+    majorRadius,
+    showMinor: minorOpacity > 0.001,
+    showMajor: true,
+  };
 }
 
 export interface ScreenRect {

@@ -5,13 +5,26 @@ import { SchematicSymbol } from "../symbols/SchematicSymbols";
 import { Tooltip } from "../ui/Tooltip";
 
 interface ComponentLibraryProps {
-  selectedComponent: ComponentCatalogItem | null;
+  selectedComponent?: ComponentCatalogItem | null;
+  activePlacementItem?: ComponentCatalogItem | null;
   paramsMap?: Record<string, ComponentParameters>;
   onSelectComponent: (component: ComponentCatalogItem | null) => void;
 }
 
+const COMPONENT_SHORTCUTS: Record<string, string> = {
+  RESISTOR: "1",
+  CAPACITOR: "2",
+  INDUCTOR: "3",
+  DC_VOLTAGE_SOURCE: "4",
+  AC_VOLTAGE_SOURCE: "5",
+  DC_CURRENT_SOURCE: "6",
+  AC_CURRENT_SOURCE: "7",
+  GROUND: "0",
+};
+
 export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
   selectedComponent,
+  activePlacementItem,
   paramsMap = {},
   onSelectComponent,
 }) => {
@@ -21,6 +34,7 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
   const [activeCategory, setActiveCategory] = useState<ComponentCategory | "All">("All");
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const isDraggingRef = useRef(false);
 
   // Keyboard shortcut '/' to open & focus search, and 'Escape' to clear search
   useEffect(() => {
@@ -401,30 +415,43 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
                             }}
                           >
                             {categoryItems.map((item) => {
-                              const isSelected = selectedComponent?.id === item.id;
+                              const isPlacementActive =
+                                activePlacementItem?.id === item.id ||
+                                selectedComponent?.id === item.id;
                               const displayVal = getDisplayValue(item);
                               const shortCat = getShortCategoryLabel(item.category);
+                              const shortcutKey = COMPONENT_SHORTCUTS[item.type];
 
                               return (
                                 <button
                                   key={item.id}
+                                  data-testid={`catalog-item-${item.type}`}
                                   type="button"
                                   draggable
                                   onDragStart={(e) => {
+                                    isDraggingRef.current = true;
                                     e.dataTransfer.setData("application/circuit-component", item.type);
                                     e.dataTransfer.effectAllowed = "copy";
                                   }}
-                                  onClick={() => onSelectComponent(isSelected ? null : item)}
-                                  aria-pressed={isSelected}
+                                  onDragEnd={() => {
+                                    setTimeout(() => {
+                                      isDraggingRef.current = false;
+                                    }, 80);
+                                  }}
+                                  onClick={() => {
+                                    if (isDraggingRef.current) return;
+                                    onSelectComponent(isPlacementActive ? null : item);
+                                  }}
+                                  aria-pressed={isPlacementActive}
                                   style={{ borderColor: "var(--border-subtle)" }}
                                   className={`group relative w-full text-left px-3 py-2.5 flex items-start gap-2.5 transition-colors cursor-pointer cb-focus-ring ${
-                                    isSelected
+                                    isPlacementActive
                                       ? "bg-[var(--selected-bg)] text-[var(--selected-text)]"
                                       : "bg-transparent text-[var(--text-primary)] hover:bg-[var(--hover-bg)] hover:text-[var(--hover-text)] active:bg-[var(--active-bg)]"
                                   }`}
                                 >
                                   {/* Selected Left Accent Bar */}
-                                  {isSelected && (
+                                  {isPlacementActive && (
                                     <span
                                       aria-hidden="true"
                                       className="absolute left-0 top-0 bottom-0 w-[3px]"
@@ -435,7 +462,7 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
                                   {/* Prominent Unboxed Schematic Symbol Preview */}
                                   <div
                                     className={`w-10 h-7 flex items-center justify-center shrink-0 mt-0.5 transition-colors ${
-                                      isSelected
+                                      isPlacementActive
                                         ? "text-[var(--selected-accent)]"
                                         : "text-[var(--text-secondary)] group-hover:text-[var(--hover-text)]"
                                     }`}
@@ -449,7 +476,7 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
                                       <div className="flex items-center gap-1.5 min-w-0">
                                         <span
                                           className={`text-[12px] font-semibold truncate ${
-                                            isSelected
+                                            isPlacementActive
                                               ? "text-[var(--selected-text)]"
                                               : "text-[var(--text-primary)] group-hover:text-[var(--hover-text)]"
                                           }`}
@@ -458,7 +485,7 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
                                         </span>
                                         <span
                                           className={`text-[10px] font-mono px-1 py-0.25 rounded border shrink-0 leading-none ${
-                                            isSelected
+                                            isPlacementActive
                                               ? "border-[var(--selected-border)] text-[var(--selected-text)] bg-transparent"
                                               : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)] group-hover:border-white/25 group-hover:bg-white/10 group-hover:text-[var(--hover-text)]"
                                           }`}
@@ -467,21 +494,42 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
                                         </span>
                                       </div>
 
-                                      <span
-                                        className={`text-[11px] font-mono font-medium shrink-0 ${
-                                          isSelected
-                                            ? "text-[var(--selected-accent)]"
-                                            : "text-[var(--accent-primary)] group-hover:text-[var(--hover-accent)]"
-                                        }`}
-                                      >
-                                        {displayVal}
-                                      </span>
+                                      <div className="flex items-center gap-1.5 shrink-0">
+                                        {shortcutKey && (
+                                          <kbd
+                                            title={`Keyboard shortcut: ${shortcutKey}`}
+                                            className="px-1.5 py-0.5 rounded font-mono text-[9.5px] border leading-none"
+                                            style={{
+                                              backgroundColor: isPlacementActive
+                                                ? "rgba(255,255,255,0.15)"
+                                                : "var(--bg-elevated)",
+                                              borderColor: isPlacementActive
+                                                ? "var(--selected-border)"
+                                                : "var(--border-subtle)",
+                                              color: isPlacementActive
+                                                ? "var(--selected-text)"
+                                                : "var(--text-muted)",
+                                            }}
+                                          >
+                                            {shortcutKey}
+                                          </kbd>
+                                        )}
+                                        <span
+                                          className={`text-[11px] font-mono font-medium shrink-0 ${
+                                            isPlacementActive
+                                              ? "text-[var(--selected-accent)]"
+                                              : "text-[var(--accent-primary)] group-hover:text-[var(--hover-accent)]"
+                                          }`}
+                                        >
+                                          {displayVal}
+                                        </span>
+                                      </div>
                                     </div>
 
                                     <div className="flex items-center justify-between gap-2 mt-0.5">
                                       <p
                                         className={`text-[10.5px] truncate leading-snug ${
-                                          isSelected
+                                          isPlacementActive
                                             ? "text-[var(--selected-muted-text)]"
                                             : "text-[var(--text-muted)] group-hover:text-[var(--hover-muted-text)]"
                                         }`}
@@ -490,7 +538,7 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
                                       </p>
                                       <span
                                         className={`text-[9.5px] font-mono shrink-0 ${
-                                          isSelected
+                                          isPlacementActive
                                             ? "text-[var(--selected-muted-text)]"
                                             : "text-[var(--text-muted)] group-hover:text-[var(--hover-muted-text)]"
                                         }`}

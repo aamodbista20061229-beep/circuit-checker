@@ -291,8 +291,8 @@ describe("wire splitting and junction insertion", () => {
 
     expect(result.current.circuit.junctions).toHaveLength(1);
     expect(result.current.circuit.connections).toHaveLength(2);
-    expect(result.current.selectedComponentId).toBe("j1");
-    expect(result.current.selectedConnectionId).toBeNull();
+    expect(result.current.selectedJunctionId).toBe("j1");
+    expect(result.current.selectedComponentId).toBeNull();
     expect(result.current.canUndo).toBe(true);
 
     // Connectivity is preserved through the new junction.
@@ -344,30 +344,161 @@ describe("wire splitting and junction insertion", () => {
   });
 });
 
-describe("Ctrl/Cmd+A select all", () => {
-  it("marks all 3 nodes and 2 edges selected and ignores input elements", () => {
-    const nodes = [{ id: "n1", selected: false }, { id: "n2", selected: false }, { id: "n3", selected: false }];
-    const edges = [{ id: "e1", selected: false }, { id: "e2", selected: false }];
+describe("Shift+A and selection state management", () => {
+  it("selects all components, junctions, and wires, and derives mutual exclusive accessors", () => {
+    const doc = createEmptyCircuitDocument("MultiSelectDoc");
+    const r1 = createDefaultComponent("RESISTOR", { x: 100, y: 100 }, [], "r1");
+    const r2 = createDefaultComponent("RESISTOR", { x: 200, y: 100 }, [r1], "r2");
+    doc.components.push(r1, r2);
+    doc.junctions.push({ id: "j1", position: { x: 150, y: 100 } });
+    doc.connections.push({
+      id: "w1",
+      source: { kind: "terminal", component_id: "r1", terminal_id: "t2" },
+      target: { kind: "junction", junction_id: "j1" },
+      waypoints: [],
+    });
 
-    const handleSelectAll = (e: { key: string; ctrlKey?: boolean; metaKey?: boolean; targetTag: string; preventDefault: () => void }) => {
-      if (e.targetTag === "INPUT" || e.targetTag === "TEXTAREA") return false;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
-        e.preventDefault();
-        nodes.forEach((n) => { n.selected = true; });
-        edges.forEach((ed) => { ed.selected = true; });
-        return true;
-      }
-      return false;
-    };
+    const { result } = renderHook(() => useCircuitEditor(doc));
 
-    let prevented = false;
-    expect(handleSelectAll({ key: "a", ctrlKey: true, targetTag: "INPUT", preventDefault: () => { prevented = true; } })).toBe(false);
-    expect(prevented).toBe(false);
-    expect(nodes.every((n) => !n.selected)).toBe(true);
+    // Initially no selection
+    expect(result.current.selectedNodeIds.size).toBe(0);
+    expect(result.current.selectedEdgeIds.size).toBe(0);
+    expect(result.current.selectedComponentId).toBeNull();
+    expect(result.current.selectedJunctionId).toBeNull();
+    expect(result.current.selectedConnectionId).toBeNull();
 
-    expect(handleSelectAll({ key: "A", ctrlKey: true, targetTag: "MAIN", preventDefault: () => { prevented = true; } })).toBe(true);
-    expect(prevented).toBe(true);
-    expect(nodes.every((n) => n.selected)).toBe(true);
-    expect(edges.every((ed) => ed.selected)).toBe(true);
+    // Select all via selectAll()
+    act(() => {
+      result.current.selectAll();
+    });
+
+    expect(result.current.selectedNodeIds.size).toBe(3); // r1, r2, j1
+    expect(result.current.selectedEdgeIds.size).toBe(1); // w1
+    // Because multiple nodes are selected, single-selection accessors are null
+    expect(result.current.selectedComponentId).toBeNull();
+    expect(result.current.selectedJunctionId).toBeNull();
+    expect(result.current.selectedConnectionId).toBe("w1"); // only 1 edge
+
+    // Select single component
+    act(() => {
+      result.current.setSelectedComponentId("r1");
+    });
+    expect(result.current.selectedComponentId).toBe("r1");
+    expect(result.current.selectedJunctionId).toBeNull();
+    expect(result.current.selectedConnectionId).toBeNull();
+
+    // Select single junction
+    act(() => {
+      result.current.setSelectedComponentId("j1");
+    });
+    expect(result.current.selectedComponentId).toBeNull();
+    expect(result.current.selectedJunctionId).toBe("j1");
+    expect(result.current.selectedConnectionId).toBeNull();
+
+    // Clear selection
+    act(() => {
+      result.current.clearSelection();
+    });
+    expect(result.current.selectedNodeIds.size).toBe(0);
+    expect(result.current.selectedEdgeIds.size).toBe(0);
+    expect(result.current.selectedComponentId).toBeNull();
+    expect(result.current.selectedJunctionId).toBeNull();
+  });
+});
+
+describe("Ctrl+C / Ctrl+V Clipboard Operations", () => {
+  it("copies selected components and internal wires, assigns unique designators and rigid offsets, and supports single-step undo", () => {
+    const doc = createEmptyCircuitDocument("ClipboardDoc");
+    const r1 = createDefaultComponent("RESISTOR", { x: 100, y: 100 }, [], "r1");
+    const r2 = createDefaultComponent("RESISTOR", { x: 200, y: 100 }, [r1], "r2");
+    const r3 = createDefaultComponent("RESISTOR", { x: 300, y: 100 }, [r1, r2], "r3");
+    doc.components.push(r1, r2, r3);
+
+    // w_internal: connects r1 to r2 (both will be selected)
+    // w_external: connects r2 to r3 (r3 will not be selected)
+    doc.connections.push(
+      {
+        id: "w_internal",
+        source: { kind: "terminal", component_id: "r1", terminal_id: "t2" },
+        target: { kind: "terminal", component_id: "r2", terminal_id: "t1" },
+        waypoints: [],
+      },
+      {
+        id: "w_external",
+        source: { kind: "terminal", component_id: "r2", terminal_id: "t2" },
+        target: { kind: "terminal", component_id: "r3", terminal_id: "t1" },
+        waypoints: [],
+      },
+    );
+
+    const { result } = renderHook(() => useCircuitEditor(doc));
+
+    // Select r1, r2 and both wires
+    act(() => {
+      result.current.selectElements(["r1", "r2"], ["w_internal", "w_external"]);
+    });
+
+    expect(result.current.canPaste).toBe(false);
+
+    // Copy selection
+    act(() => {
+      result.current.copySelection();
+    });
+
+    expect(result.current.canPaste).toBe(true);
+
+    // Paste once
+    act(() => {
+      const pasted = result.current.pasteClipboard();
+      expect(pasted).toBe(true);
+    });
+
+    // We started with 3 components (R1, R2, R3).
+    // Copied 2 resistors (R1, R2), so pasted should get R4 and R5 with sequential unique designators!
+    expect(result.current.circuit.components).toHaveLength(5);
+    const designators = result.current.circuit.components.map((c) => c.designator);
+    expect(designators).toContain("R1");
+    expect(designators).toContain("R2");
+    expect(designators).toContain("R3");
+    expect(designators).toContain("R4");
+    expect(designators).toContain("R5");
+
+    // Internal connection w_internal was preserved (duplicated with new ID and remapped terminal IDs)
+    // External connection w_external had endpoint r3 not selected, so it was excluded!
+    expect(result.current.circuit.connections).toHaveLength(3); // 2 original + 1 duplicated internal
+
+    // The newly pasted components have rigid translation offset of +20, +20
+    const pastedR1 = result.current.circuit.components.find((c) => c.designator === "R4");
+    const pastedR2 = result.current.circuit.components.find((c) => c.designator === "R5");
+    expect(pastedR1?.visual?.position).toEqual({ x: 120, y: 120 });
+    expect(pastedR2?.visual?.position).toEqual({ x: 220, y: 120 });
+
+    // The pasted elements are now selected
+    expect(result.current.selectedNodeIds.has(pastedR1!.id)).toBe(true);
+    expect(result.current.selectedNodeIds.has(pastedR2!.id)).toBe(true);
+    expect(result.current.selectedNodeIds.size).toBe(2);
+
+    // Test second paste (cascade offset +40, +40)
+    act(() => {
+      result.current.pasteClipboard();
+    });
+
+    expect(result.current.circuit.components).toHaveLength(7);
+    const pastedR1_second = result.current.circuit.components.find((c) => c.designator === "R6");
+    expect(pastedR1_second?.visual?.position).toEqual({ x: 140, y: 140 });
+
+    // Test single-step undo for the second paste
+    act(() => {
+      result.current.undo();
+    });
+    expect(result.current.circuit.components).toHaveLength(5);
+    expect(result.current.circuit.components.some((c) => c.designator === "R6")).toBe(false);
+
+    // Test single-step undo for the first paste
+    act(() => {
+      result.current.undo();
+    });
+    expect(result.current.circuit.components).toHaveLength(3);
+    expect(result.current.circuit.connections).toHaveLength(2);
   });
 });

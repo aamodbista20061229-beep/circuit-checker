@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Background,
-  BackgroundVariant,
   Connection,
   ConnectionMode,
+  OnEdgesChange,
   OnNodesChange,
   ReactFlow,
   ViewportPortal,
@@ -20,8 +19,11 @@ import {
   snapToGrid,
   toBackendType,
 } from "../../utils/circuitAdapter";
-import { closestPointOnSvgPath, screenToFlow } from "../../utils/canvasGeometry";
+import { closestPointOnSvgPath, screenToFlow, SCHEMATIC_GRID_SIZE } from "../../utils/canvasGeometry";
+import { DotGridBackground } from "./DotGridBackground";
+import { findWireCrossings } from "../../utils/wireGeometry";
 import { SchematicSymbol } from "../symbols/SchematicSymbols";
+import { COMPONENT_CATALOG } from "../../data/componentCatalog";
 import { ComponentNode } from "./ComponentNode";
 import {
   buildCanvasMenuItems,
@@ -48,14 +50,37 @@ interface CircuitCanvasProps {
   circuit: CircuitDocument;
   selectedCatalogItem: ComponentCatalogItem | null;
   selectedComponentId: string | null;
+  selectedJunctionId?: string | null;
   selectedConnectionId: string | null;
+  selectedNodeIds?: ReadonlySet<string>;
+  selectedEdgeIds?: ReadonlySet<string>;
   selectedParams?: ComponentParameters;
+  activePlacementItem?: ComponentCatalogItem | null;
+  placementRotation?: number;
+  onSetPlacementRotation?: React.Dispatch<React.SetStateAction<number>>;
+  onClearPlacementMode?: () => void;
+  onSetPlacementItem?: (item: ComponentCatalogItem | null) => void;
+  isPropertiesOpen?: boolean;
+  onCloseProperties?: () => void;
+  onOpenProperties?: () => void;
   onSelectNode: (id: string | null) => void;
   onSelectEdge: (id: string | null) => void;
-  onPlaceComponent: (type: ComponentType, position: Position) => void;
+  onSelectNodes?: (ids: ReadonlySet<string>) => void;
+  onSelectEdges?: (ids: ReadonlySet<string>) => void;
+  onSelectAll?: () => void;
+  onCopySelection?: () => void;
+  onPasteClipboard?: () => void;
+  canPaste?: boolean;
+  onPlaceComponent: (
+    type: ComponentType,
+    position: Position,
+    idOverride?: string,
+    selectOnPlace?: boolean,
+    rotation?: number,
+  ) => void;
   onMoveComponent: (id: string, position: Position) => void;
   onMoveJunction: (id: string, position: Position) => void;
-  onRotateComponent: (id: string, deltaDeg?: number) => void;
+  onRotateComponent: (id: string, deltaDeg?: number, snap?: boolean) => void;
   onConnectEndpoints: (source: EndpointRef, target: EndpointRef) => void;
   onDeleteComponent: (id: string) => void;
   onDeleteJunction: (id: string) => void;
@@ -71,10 +96,8 @@ interface CircuitCanvasProps {
 
 const CanvasControlsHUD: React.FC<{
   showGrid: boolean;
-  snapEnabled: boolean;
   onToggleGrid: () => void;
-  onToggleSnap: () => void;
-}> = ({ showGrid, snapEnabled, onToggleGrid, onToggleSnap }) => {
+}> = ({ showGrid, onToggleGrid }) => {
   const { zoomIn, zoomOut, fitView, setViewport } = useReactFlow();
   const { zoom } = useViewport();
   const [zoomPercent, setZoomPercent] = useState(100);
@@ -153,18 +176,6 @@ const CanvasControlsHUD: React.FC<{
         </button>
       </Tooltip>
 
-      <Tooltip content={snapEnabled ? "Disable Snap" : "Enable Snap (20px)"} position="top">
-        <button
-          type="button"
-          onClick={onToggleSnap}
-          aria-pressed={snapEnabled}
-          className="px-2 py-1 rounded-[var(--radius-control)] text-[11px] font-medium cb-ghost-btn"
-          style={{ color: snapEnabled ? "var(--accent)" : "var(--text-muted)" }}
-        >
-          Snap
-        </button>
-      </Tooltip>
-
       <div className="h-4 w-px mx-0.5" style={{ backgroundColor: "var(--border-subtle)" }} />
 
       <Tooltip content="Fit View" shortcut="Shift+1" position="top">
@@ -212,10 +223,27 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   circuit,
   selectedCatalogItem,
   selectedComponentId,
+  selectedJunctionId,
   selectedConnectionId,
+  selectedNodeIds,
+  selectedEdgeIds,
   selectedParams,
+  activePlacementItem,
+  placementRotation = 0,
+  onSetPlacementRotation,
+  onClearPlacementMode,
+  onSetPlacementItem,
+  isPropertiesOpen = false,
+  onCloseProperties,
+  onOpenProperties,
   onSelectNode,
   onSelectEdge,
+  onSelectNodes,
+  onSelectEdges,
+  onSelectAll,
+  onCopySelection,
+  onPasteClipboard,
+  canPaste = false,
   onPlaceComponent,
   onMoveComponent,
   onMoveJunction,
@@ -233,32 +261,82 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onRedo,
 }) => {
   const { screenToFlowPosition, getViewport, fitView, setNodes, setEdges } = useReactFlow();
-  const { zoom } = useViewport();
   const [showGrid, setShowGrid] = useState(true);
-  const [snapEnabled, setSnapEnabled] = useState(true);
   const canvasRef = useRef<HTMLElement | null>(null);
   const [dragPreview, setDragPreview] = useState<{ type: ComponentType; position: Position } | null>(null);
+  const [placementPointerPos, setPlacementPointerPos] = useState<Position | null>(null);
   const [livePositions, setLivePositions] = useState<Record<string, Position>>({});
+  const pendingPositionsRef = useRef<Map<string, Position>>(new Map());
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
     items: ContextMenuItem[];
   } | null>(null);
 
+  const handlePointerMove = useCallback(
+    (e: React.PointerEvent) => {
+      if (activePlacementItem) {
+        const flowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY });
+        setPlacementPointerPos(flowPos);
+      }
+    },
+    [activePlacementItem, screenToFlowPosition],
+  );
+
+  const handlePointerLeave = useCallback(() => {
+    setPlacementPointerPos(null);
+  }, []);
+
+  // Deterministic drag-stop reconciliation: clear pending positions when circuit state reflects them
+  useEffect(() => {
+    for (const [id, expectedPos] of pendingPositionsRef.current.entries()) {
+      const comp = circuit.components.find((c) => c.id === id);
+      const junc = circuit.junctions.find((j) => j.id === id);
+      const actualPos = comp?.visual?.position ?? junc?.position;
+      if (actualPos && actualPos.x === expectedPos.x && actualPos.y === expectedPos.y) {
+        pendingPositionsRef.current.delete(id);
+      }
+    }
+  }, [circuit]);
+
   const closeContextMenu = useCallback(() => {
     setContextMenu(null);
   }, []);
 
+  const effectiveNodeSelection = useMemo(() => {
+    if (selectedNodeIds) return selectedNodeIds;
+    if (selectedComponentId) return new Set([selectedComponentId]);
+    if (selectedJunctionId) return new Set([selectedJunctionId]);
+    return new Set<string>();
+  }, [selectedNodeIds, selectedComponentId, selectedJunctionId]);
+
+  const effectiveEdgeSelection = useMemo(() => {
+    if (selectedEdgeIds) return selectedEdgeIds;
+    if (selectedConnectionId) return new Set([selectedConnectionId]);
+    return new Set<string>();
+  }, [selectedEdgeIds, selectedConnectionId]);
+
   const { nodes, edges } = useMemo(() => {
-    const projected = projectCircuitToReactFlow(circuit, selectedComponentId, selectedConnectionId);
-    if (Object.keys(livePositions).length === 0) return projected;
+    const projected = projectCircuitToReactFlow(circuit, effectiveNodeSelection, effectiveEdgeSelection);
     return {
       ...projected,
-      nodes: projected.nodes.map((n) =>
-        livePositions[n.id] ? { ...n, position: livePositions[n.id] } : n,
-      ),
+      nodes: projected.nodes.map((n) => {
+        const pending = pendingPositionsRef.current.get(n.id);
+        if (pending) {
+          return { ...n, position: pending };
+        }
+        if (livePositions[n.id]) {
+          return { ...n, position: livePositions[n.id] };
+        }
+        return n;
+      }),
     };
-  }, [circuit, selectedComponentId, selectedConnectionId, livePositions]);
+  }, [circuit, effectiveNodeSelection, effectiveEdgeSelection, livePositions]);
+
+  const crossingBridges = useMemo(
+    () => findWireCrossings(circuit, effectiveEdgeSelection),
+    [circuit, effectiveEdgeSelection],
+  );
 
   const junctionIds = useMemo(
     () => new Set(circuit.junctions.map((j) => j.id)),
@@ -272,13 +350,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       const rawType = e.dataTransfer.getData("application/circuit-component") as ComponentType;
       if (rawType) {
         const flowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY });
-        const pos = snapEnabled
-          ? snapComponentCenterForTerminals(toBackendType(rawType), flowPos, 0, 20)
-          : flowPos;
-        setDragPreview({ type: rawType, position: pos });
+        // Free dragging: preview follows cursor freely without forcing onto grid during drag
+        setDragPreview({ type: rawType, position: flowPos });
       }
     },
-    [screenToFlowPosition, snapEnabled],
+    [screenToFlowPosition],
   );
 
   const handleDragLeave = useCallback(() => {
@@ -292,12 +368,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       setDragPreview(null);
       if (!rawType) return;
       const flowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY });
-      const pos = snapEnabled
-        ? snapComponentCenterForTerminals(toBackendType(rawType), flowPos, 0, 20)
-        : flowPos;
+      // Always snap strictly on drop/release to valid terminal-aligned logical dots
+      const pos = snapComponentCenterForTerminals(toBackendType(rawType), flowPos, 0, SCHEMATIC_GRID_SIZE);
       onPlaceComponent(rawType, pos);
     },
-    [screenToFlowPosition, snapEnabled, onPlaceComponent],
+    [screenToFlowPosition, onPlaceComponent],
   );
 
   const handleConnect = useCallback(
@@ -361,18 +436,62 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     [getViewport, screenToFlowPosition],
   );
 
-  const handleNodesChange: OnNodesChange = useCallback((changes) => {
-    setLivePositions((prev) => {
-      let next: Record<string, Position> | null = null;
-      for (const ch of changes) {
-        if (ch.type === "position" && ch.position) {
-          if (!next) next = { ...prev };
-          next[ch.id] = ch.position;
+  const handleNodesChange: OnNodesChange = useCallback(
+    (changes) => {
+      setLivePositions((prev) => {
+        let next: Record<string, Position> | null = null;
+        for (const ch of changes) {
+          if (ch.type === "position" && ch.position) {
+            if (!next) next = { ...prev };
+            next[ch.id] = ch.position;
+          }
+        }
+        return next ?? prev;
+      });
+
+      if (onSelectNodes) {
+        let hasSelectChange = false;
+        const nextSelected = new Set(effectiveNodeSelection);
+        for (const ch of changes) {
+          if (ch.type === "select") {
+            hasSelectChange = true;
+            if (ch.selected) {
+              nextSelected.add(ch.id);
+            } else {
+              nextSelected.delete(ch.id);
+            }
+          }
+        }
+        if (hasSelectChange) {
+          onSelectNodes(nextSelected);
         }
       }
-      return next ?? prev;
-    });
-  }, []);
+    },
+    [onSelectNodes, effectiveNodeSelection],
+  );
+
+  const handleEdgesChange: OnEdgesChange = useCallback(
+    (changes) => {
+      if (onSelectEdges) {
+        let hasSelectChange = false;
+        const nextSelected = new Set(effectiveEdgeSelection);
+        for (const ch of changes) {
+          if (ch.type === "select") {
+            hasSelectChange = true;
+            if (ch.selected) {
+              nextSelected.add(ch.id);
+            } else {
+              nextSelected.delete(ch.id);
+            }
+          }
+        }
+        if (hasSelectChange) {
+          onSelectEdges(nextSelected);
+        }
+      }
+    },
+    [onSelectEdges, effectiveEdgeSelection],
+  );
 
   const handleNodeDragStop = useCallback(
     (_: unknown, node: Node) => {
@@ -383,23 +502,24 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         return next;
       });
       if (junctionIds.has(node.id)) {
-        const pos = snapEnabled ? snapToGrid(node.position, 20) : node.position;
+        const pos = snapToGrid(node.position, SCHEMATIC_GRID_SIZE);
+        pendingPositionsRef.current.set(node.id, pos);
         onMoveJunction(node.id, pos);
       } else {
         const comp = circuit.components.find((c) => c.id === node.id);
-        const pos =
-          snapEnabled && comp
-            ? snapComponentCenterForTerminals(
-                comp.type,
-                node.position,
-                comp.visual?.rotation ?? 0,
-                20,
-              )
-            : node.position;
+        const pos = comp
+          ? snapComponentCenterForTerminals(
+            comp.type,
+            node.position,
+            comp.visual?.rotation ?? 0,
+            SCHEMATIC_GRID_SIZE,
+          )
+          : snapToGrid(node.position, SCHEMATIC_GRID_SIZE);
+        pendingPositionsRef.current.set(node.id, pos);
         onMoveComponent(node.id, pos);
       }
     },
-    [junctionIds, snapEnabled, circuit.components, onMoveJunction, onMoveComponent],
+    [junctionIds, circuit.components, onMoveJunction, onMoveComponent],
   );
 
   useEffect(() => {
@@ -409,22 +529,134 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         target?.tagName === "INPUT" ||
         target?.tagName === "TEXTAREA" ||
         target?.tagName === "SELECT" ||
-        target?.isContentEditable
+        target?.isContentEditable ||
+        target?.closest?.("[contenteditable='true']")
       ) {
         return;
       }
       // A context menu owns the keyboard while open (arrow navigation,
       // Escape, action activation) so canvas shortcuts must not fire.
       if (contextMenu) return;
+
       if (e.key === "Escape") {
         setDragPreview(null);
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
-        e.preventDefault();
-        setNodes((nds) => nds.map((n) => ({ ...n, selected: true })));
-        setEdges((eds) => eds.map((ed) => ({ ...ed, selected: true })));
+        if (activePlacementItem && onClearPlacementMode) {
+          e.preventDefault();
+          onClearPlacementMode();
+          return;
+        }
+        if (onSelectNodes && onSelectEdges) {
+          onSelectNodes(new Set());
+          onSelectEdges(new Set());
+        }
+        onSelectNode(null);
+        onSelectEdge(null);
         return;
       }
+
+      // Tool switches: w, v, h cancel placement mode
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        const k = e.key.toLowerCase();
+        if ((k === "w" || k === "v" || k === "h") && activePlacementItem && onClearPlacementMode) {
+          onClearPlacementMode();
+        }
+      }
+
+      // Number keys 1-7, 0 for component placement
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && onSetPlacementItem) {
+        const keyMap: Record<string, ComponentType> = {
+          "1": "RESISTOR",
+          "2": "CAPACITOR",
+          "3": "INDUCTOR",
+          "4": "DC_VOLTAGE_SOURCE",
+          "5": "AC_VOLTAGE_SOURCE",
+          "6": "DC_CURRENT_SOURCE",
+          "7": "AC_CURRENT_SOURCE",
+          "0": "GROUND",
+        };
+        if (e.key in keyMap) {
+          e.preventDefault();
+          const targetType = keyMap[e.key];
+          const item = COMPONENT_CATALOG.find((c) => c.type === targetType) ?? null;
+          if (item) {
+            onSetPlacementItem(item);
+          }
+          return;
+        }
+      }
+
+      if (
+        e.key.toLowerCase() === "g" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey
+      ) {
+        e.preventDefault();
+        setShowGrid((v) => !v);
+        return;
+      }
+      const isEdit =
+        e.key.toLowerCase() === "e" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey;
+
+      if (isEdit) {
+        if (selectedComponentId && !junctionIds.has(selectedComponentId)) {
+          e.preventDefault();
+          if (onOpenProperties) {
+            onOpenProperties();
+          } else {
+            onSelectNode(selectedComponentId);
+          }
+          setTimeout(() => {
+            const input = document.getElementById("cb-prop-primary-val") as HTMLInputElement | null;
+            if (input) {
+              input.focus();
+              input.select();
+            }
+          }, 0);
+          return;
+        }
+      }
+
+      const isCopy =
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        (e.key.toLowerCase() === "c" || e.code === "KeyC");
+
+      if (isCopy) {
+        const hasSelection =
+          effectiveNodeSelection.size > 0 ||
+          effectiveEdgeSelection.size > 0 ||
+          Boolean(selectedComponentId) ||
+          Boolean(selectedJunctionId) ||
+          Boolean(selectedConnectionId);
+
+        if (hasSelection && onCopySelection) {
+          e.preventDefault();
+          onCopySelection();
+        }
+        return;
+      }
+
+      const isPaste =
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        (e.key.toLowerCase() === "v" || e.code === "KeyV");
+
+      if (isPaste) {
+        if (canPaste && onPasteClipboard) {
+          e.preventDefault();
+          onPasteClipboard();
+        }
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) onRedo();
@@ -439,31 +671,46 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       if (e.key === "Delete" || e.key === "Backspace") {
         if (selectedConnectionId) {
           onDeleteConnection(selectedConnectionId);
+        } else if (selectedJunctionId) {
+          onDeleteJunction(selectedJunctionId);
         } else if (selectedComponentId) {
-          if (junctionIds.has(selectedComponentId)) {
-            onDeleteJunction(selectedComponentId);
-          } else {
-            onDeleteComponent(selectedComponentId);
-          }
+          onDeleteComponent(selectedComponentId);
         }
       } else if (
         e.key.toLowerCase() === "r" &&
         !e.ctrlKey &&
         !e.metaKey &&
-        !e.altKey &&
-        selectedComponentId &&
-        !junctionIds.has(selectedComponentId)
+        !e.altKey
       ) {
         e.preventDefault();
-        onRotateComponent(selectedComponentId, e.shiftKey ? -90 : 90);
+        const deltaDeg = e.shiftKey ? -90 : 90;
+        if (activePlacementItem && onSetPlacementRotation) {
+          onSetPlacementRotation((prev) => ((prev + deltaDeg) % 360 + 360) % 360);
+          return;
+        }
+        if (selectedComponentId) {
+          onRotateComponent(selectedComponentId, deltaDeg, true);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    activePlacementItem,
+    placementRotation,
+    onSetPlacementRotation,
+    onClearPlacementMode,
+    onSetPlacementItem,
+    onOpenProperties,
+    effectiveNodeSelection,
+    effectiveEdgeSelection,
     selectedComponentId,
+    selectedJunctionId,
     selectedConnectionId,
-    junctionIds,
+    canPaste,
+    onSelectAll,
+    onCopySelection,
+    onPasteClipboard,
     onDeleteComponent,
     onDeleteJunction,
     onDeleteConnection,
@@ -471,6 +718,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     onUndo,
     onRedo,
     contextMenu,
+    setNodes,
+    setEdges,
   ]);
 
   const isEmpty = circuit.components.length === 0 && circuit.junctions.length === 0;
@@ -481,6 +730,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       tabIndex={0}
       className="flex-1 h-full w-full relative overflow-hidden select-none outline-none"
       style={{ backgroundColor: "var(--canvas-bg)" }}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -493,17 +744,50 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         nodeOrigin={[0.5, 0.5]}
         connectionMode={ConnectionMode.Loose}
         onNodesChange={handleNodesChange}
+        onEdgesChange={handleEdgesChange}
         onConnect={handleConnect}
         onNodeDragStop={handleNodeDragStop}
-        onNodeClick={(_, node) => {
+        onNodeClick={(e, node) => {
+          if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+          if (activePlacementItem && onClearPlacementMode) {
+            onClearPlacementMode();
+          }
           onSelectNode(node.id);
           onSelectEdge(null);
         }}
-        onEdgeClick={(_, edge) => {
+        onNodeDoubleClick={(e, node) => {
+          if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+          if (activePlacementItem && onClearPlacementMode) {
+            onClearPlacementMode();
+          }
+          onSelectNode(node.id);
+          onSelectEdge(null);
+        }}
+        onEdgeClick={(e, edge) => {
+          if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+          if (activePlacementItem && onClearPlacementMode) {
+            onClearPlacementMode();
+          }
           onSelectEdge(edge.id);
           onSelectNode(null);
         }}
-        onPaneClick={() => {
+        onPaneClick={(e) => {
+          if (activePlacementItem) {
+            const flowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY });
+            const rot = placementRotation ?? 0;
+            const snappedPos = snapComponentCenterForTerminals(
+              toBackendType(activePlacementItem.type),
+              flowPos,
+              rot,
+              SCHEMATIC_GRID_SIZE,
+            );
+            onPlaceComponent(activePlacementItem.type, snappedPos, undefined, false, rot);
+            return;
+          }
+          if (onSelectNodes && onSelectEdges) {
+            onSelectNodes(new Set());
+            onSelectEdges(new Set());
+          }
           onSelectNode(null);
           onSelectEdge(null);
           closeContextMenu();
@@ -514,14 +798,14 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
           onSelectEdge(null);
           const items = junctionIds.has(node.id)
             ? buildJunctionMenuItems({
-                onDelete: () => onDeleteJunction(node.id),
-              })
+              onDelete: () => onDeleteJunction(node.id),
+            })
             : buildComponentMenuItems({
-                onEditParameters: () => onSelectNode(node.id),
-                onRotateCW: () => onRotateComponent(node.id, 90),
-                onRotateCCW: () => onRotateComponent(node.id, -90),
-                onDelete: () => onDeleteComponent(node.id),
-              });
+              onEditParameters: () => onSelectNode(node.id),
+              onRotateCW: () => onRotateComponent(node.id, 90, true),
+              onRotateCCW: () => onRotateComponent(node.id, -90, true),
+              onDelete: () => onDeleteComponent(node.id),
+            });
           setContextMenu({ x: e.clientX, y: e.clientY, items });
         }}
         onEdgeContextMenu={(e, edge) => {
@@ -539,12 +823,16 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         }}
         onPaneContextMenu={(e) => {
           e.preventDefault();
+          if (activePlacementItem && onClearPlacementMode) {
+            onClearPlacementMode();
+          }
           const items = buildCanvasMenuItems({
             canUndo,
             canRedo,
             onUndo,
             onRedo,
             onFitView: () => fitView({ duration: 250, padding: 0.2 }),
+            onSelectAll,
           });
           setContextMenu({ x: e.clientX, y: e.clientY, items });
         }}
@@ -561,22 +849,50 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         proOptions={{ hideAttribution: true }}
         defaultEdgeOptions={{ type: "circuitWire" }}
       >
-        {/* Dotted Schematic Workspace (20px logical grid) */}
-        {showGrid && zoom >= 0.35 && (
-          <Background
-            id="dot-grid"
-            gap={20}
-            size={1.5}
-            color="var(--grid-major)"
-            variant={BackgroundVariant.Dots}
-          />
+        {/* Dotted Schematic Workspace (20px minor / 100px major logical grid) */}
+        <DotGridBackground showGrid={showGrid} />
+
+        {/* Wire Bridges Overlay (dedicated SVG above edges in ViewportPortal) */}
+        {crossingBridges.length > 0 && (
+          <ViewportPortal>
+            <svg
+              data-testid="wire-bridges-layer"
+              className="absolute inset-0 pointer-events-none overflow-visible w-full h-full"
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                zIndex: 10,
+                pointerEvents: "none",
+              }}
+            >
+              {crossingBridges.map((bridge) => (
+                <g key={bridge.id} data-testid={`wire-bridge-${bridge.id}`}>
+                  {/* Straight background-colored centerline mask covering the crossed vertical wire */}
+                  <path
+                    d={bridge.maskPath}
+                    stroke="var(--canvas-bg, #0B0D11)"
+                    strokeWidth={bridge.selected ? 6 : 5}
+                    strokeLinecap="round"
+                    fill="none"
+                  />
+                  {/* Curved bridge arc restoring the horizontal wire over the crossing */}
+                  <path
+                    d={bridge.arcPath}
+                    stroke={bridge.selected ? "var(--accent-primary)" : "var(--text-secondary)"}
+                    strokeWidth={bridge.selected ? 2.5 : 1.75}
+                    strokeLinecap="round"
+                    fill="none"
+                  />
+                </g>
+              ))}
+            </svg>
+          </ViewportPortal>
         )}
 
         <CanvasControlsHUD
           showGrid={showGrid}
-          snapEnabled={snapEnabled}
           onToggleGrid={() => setShowGrid((v) => !v)}
-          onToggleSnap={() => setSnapEnabled((v) => !v)}
         />
 
         {dragPreview && (
@@ -597,6 +913,42 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   }}
                 >
                   <SchematicSymbol type={dragPreview.type} className="w-full h-full" />
+                </div>
+              );
+            })()}
+          </ViewportPortal>
+        )}
+
+        {/* Persistent Component Placement Ghost Preview */}
+        {activePlacementItem && placementPointerPos && (
+          <ViewportPortal>
+            {(() => {
+              const rot = placementRotation ?? 0;
+              const snapped = snapComponentCenterForTerminals(
+                toBackendType(activePlacementItem.type),
+                placementPointerPos,
+                rot,
+                SCHEMATIC_GRID_SIZE,
+              );
+              const w = activePlacementItem.type === "GROUND" ? 40 : 80;
+              const h = 40;
+              return (
+                <div
+                  data-testid="placement-preview"
+                  className="pointer-events-none flex items-center justify-center select-none"
+                  style={{
+                    position: "absolute",
+                    transform: `translate(${snapped.x - w / 2}px, ${snapped.y - h / 2}px) rotate(${rot}deg)`,
+                    width: w,
+                    height: h,
+                    outline: "1.5px dashed var(--accent-primary)",
+                    borderRadius: 6,
+                    backgroundColor: "rgba(59, 130, 246, 0.12)",
+                    boxShadow: "0 0 14px rgba(59, 130, 246, 0.25)",
+                    zIndex: 15,
+                  }}
+                >
+                  <SchematicSymbol type={activePlacementItem.type} className="w-full h-full opacity-80" />
                 </div>
               );
             })()}
@@ -634,12 +986,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         )}
 
         {/* Floating Contextual Component Properties Panel */}
-        {selectedCatalogItem && onUpdateParams && onClearSelectedComponent && (
+        {isPropertiesOpen && selectedCatalogItem && onUpdateParams && (
           <ComponentPropertiesPanel
             component={selectedCatalogItem}
             currentParams={selectedParams}
             onUpdateParams={onUpdateParams}
-            onClose={onClearSelectedComponent}
+            onClose={onCloseProperties ?? onClearSelectedComponent ?? (() => {})}
           />
         )}
 

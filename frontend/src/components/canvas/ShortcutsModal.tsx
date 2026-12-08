@@ -9,7 +9,6 @@ const SHORTCUT_GROUPS: Array<{ title: string; items: Array<[string, string]> }> 
   {
     title: "Selection & Clipboard",
     items: [
-      ["Shift + A", "Select all"],
       ["Ctrl/Cmd + C / X / V", "Copy / Cut / Paste"],
       ["Ctrl/Cmd + D", "Duplicate selection"],
       ["Shift + Click", "Add / remove from selection"],
@@ -19,6 +18,7 @@ const SHORTCUT_GROUPS: Array<{ title: string; items: Array<[string, string]> }> 
   {
     title: "Editing & Transform",
     items: [
+      ["E", "Edit component parameters"],
       ["R / Shift + R", "Rotate CW / CCW 90°"],
       ["F", "Flip / mirror 180°"],
       ["Arrow Keys", "Nudge 20px (Shift = 100px)"],
@@ -27,10 +27,23 @@ const SHORTCUT_GROUPS: Array<{ title: string; items: Array<[string, string]> }> 
     ],
   },
   {
+    title: "Component Placement",
+    items: [
+      ["1", "Resistor (R)"],
+      ["2", "Capacitor (C)"],
+      ["3", "Inductor (L)"],
+      ["4", "DC Voltage Source (V)"],
+      ["5", "AC Voltage Source (VAC)"],
+      ["6", "DC Current Source (I)"],
+      ["7", "AC Current Source (IAC)"],
+      ["0", "Reference Ground (GND)"],
+    ],
+  },
+  {
     title: "Tools & View",
     items: [
       ["W / V / H", "Wire / Select / Pan tool"],
-      ["G / S", "Toggle grid dots / snap"],
+      ["G", "Toggle grid dots"],
       ["Ctrl/Cmd + + / - / 0", "Zoom in / out / reset"],
       ["Shift + 1", "Fit to screen"],
       ["?", "Show this shortcuts help"],
