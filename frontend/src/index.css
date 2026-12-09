@@ -38,9 +38,12 @@
   --text-muted: #6C7585;
 
   --accent-primary: #00C2B2;
+  --accent: var(--accent-primary);
   --accent-hover: #00D4C3;
   --accent-muted: rgba(0, 194, 178, 0.14);
   --accent-contrast: #061A18;
+  --xy-edge-stroke: var(--text-secondary);
+  --xy-edge-stroke-selected: var(--accent-primary);
 
   --hover-bg: #1E2430;
   --hover-text: #F4F6F8;
@@ -93,9 +96,12 @@
   --text-muted: #64748B;
 
   --accent-primary: #0891B2;
+  --accent: var(--accent-primary);
   --accent-hover: #0E7490;
   --accent-muted: rgba(8, 145, 178, 0.10);
   --accent-contrast: #FFFFFF;
+  --xy-edge-stroke: var(--text-secondary);
+  --xy-edge-stroke-selected: var(--accent-primary);
 
   --hover-bg: #111318;
   --hover-text: #FFFFFF;
@@ -360,3 +366,31 @@ input.cb-no-spinner[type="number"] {
 .react-flow__attribution {
   display: none !important;
 }
+
+/* React Flow Selection Marquee (drag-to-select) */
+.react-flow__selection {
+  background: rgba(0, 194, 178, 0.08) !important;
+  border: 1px solid var(--accent-primary) !important;
+  border-radius: 4px !important;
+}
+
+[data-theme="light"] .react-flow__selection {
+  background: rgba(8, 145, 178, 0.07) !important;
+  border: 1px solid var(--accent-primary) !important;
+  border-radius: 4px !important;
+}
+
+/* React Flow Multi-Selection Bounding Box */
+.react-flow__nodesselection-rect {
+  background: rgba(0, 194, 178, 0.03) !important;
+  border: 1px solid rgba(0, 194, 178, 0.45) !important;
+  border-radius: 6px !important;
+  box-shadow: 0 0 12px rgba(0, 194, 178, 0.06) !important;
+}
+
+[data-theme="light"] .react-flow__nodesselection-rect {
+  background: rgba(8, 145, 178, 0.03) !important;
+  border: 1px solid rgba(8, 145, 178, 0.45) !important;
+  box-shadow: 0 0 12px rgba(8, 145, 178, 0.06) !important;
+}
+

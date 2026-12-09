@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import type { CircuitComponent } from "../../types/circuit";
 import { ComponentCategory, ComponentCatalogItem, ComponentParameters } from "../../types/workspace";
 import { COMPONENT_CATALOG } from "../../data/componentCatalog";
+import { componentToDisplayParams } from "../../utils/circuitAdapter";
 import { SchematicSymbol } from "../symbols/SchematicSymbols";
 import { Tooltip } from "../ui/Tooltip";
 
@@ -8,7 +10,35 @@ interface ComponentLibraryProps {
   selectedComponent?: ComponentCatalogItem | null;
   activePlacementItem?: ComponentCatalogItem | null;
   paramsMap?: Record<string, ComponentParameters>;
+  placedComponents?: CircuitComponent[];
+  selectedComponentId?: string | null;
   onSelectComponent: (component: ComponentCatalogItem | null) => void;
+  onSelectPlacedComponent?: (id: string) => void;
+}
+
+const COMPONENT_TYPE_LABELS: Record<string, string> = {
+  resistor: "Resistor",
+  capacitor: "Capacitor",
+  inductor: "Inductor",
+  dc_voltage_source: "DC Voltage Source",
+  ac_voltage_source: "AC Voltage Source",
+  dc_current_source: "DC Current Source",
+  ac_current_source: "AC Current Source",
+  ground: "Ground",
+};
+
+function formatComponentType(type: string): string {
+  return COMPONENT_TYPE_LABELS[type] ?? type;
+}
+
+function formatComponentValue(comp: CircuitComponent): string {
+  if (comp.type === "ground") return "0 V (Ref)";
+  const p = componentToDisplayParams(comp);
+  if (comp.type === "ac_voltage_source" || comp.type === "ac_current_source") {
+    const ph = p.phase !== undefined ? p.phase : 0;
+    return `${p.value} ${p.unit} ∠ ${ph}°`;
+  }
+  return `${p.value} ${p.unit}`;
 }
 
 const COMPONENT_SHORTCUTS: Record<string, string> = {
@@ -26,7 +56,10 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
   selectedComponent,
   activePlacementItem,
   paramsMap = {},
+  placedComponents = [],
+  selectedComponentId,
   onSelectComponent,
+  onSelectPlacedComponent,
 }) => {
   const [activeTab, setActiveTab] = useState<"components" | "workspace">("components");
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -204,7 +237,7 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
             role="tab"
             aria-selected={activeTab === "workspace"}
             onClick={() => setActiveTab("workspace")}
-            className={`px-2.5 py-1 rounded-[var(--radius-control)] text-[11.5px] cb-focus-ring cursor-pointer ${
+            className={`px-2.5 py-1 rounded-[var(--radius-control)] text-[11.5px] cb-focus-ring cursor-pointer flex items-center gap-1.5 ${
               activeTab === "workspace"
                 ? "font-semibold"
                 : "cb-ghost-btn font-medium"
@@ -219,7 +252,19 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
                 : undefined
             }
           >
-            Workspace
+            <span>Workspace</span>
+            {placedComponents.length > 0 && (
+              <span
+                data-testid="workspace-count-badge"
+                className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold"
+                style={{
+                  backgroundColor: activeTab === "workspace" ? "var(--accent-muted)" : "var(--bg-inset)",
+                  color: activeTab === "workspace" ? "var(--accent-primary)" : "var(--text-muted)",
+                }}
+              >
+                {placedComponents.length}
+              </span>
+            )}
           </button>
         </div>
 
@@ -593,11 +638,11 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
             )}
           </>
         ) : (
-          /* Workspace Tab: Active Circuit Component Index (Empty State) */
+          /* Workspace Tab: Active Circuit Component Index */
           <div className="flex-1 flex flex-col min-h-0">
             {/* Index Column Schema Header */}
             <div
-              className="px-3 py-2 border-b grid grid-cols-[52px_1fr_auto] gap-2 text-[10px] font-semibold uppercase tracking-[0.06em]"
+              className="px-3 py-2 border-b grid grid-cols-[56px_1fr_auto] gap-2 text-[10px] font-semibold uppercase tracking-[0.06em] shrink-0"
               style={{
                 backgroundColor: "var(--bg-inset)",
                 borderColor: "var(--border-subtle)",
@@ -606,39 +651,88 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
             >
               <span>Ref</span>
               <span>Type</span>
-              <span>Value</span>
+              <span className="text-right">Value</span>
             </div>
 
-            <div className="flex-1 flex flex-col justify-center items-center p-6 text-center">
-              <div
-                className="w-11 h-11 rounded-[var(--radius-card)] flex items-center justify-center border mb-3"
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--accent-primary)",
-                }}
-              >
-                <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="3" y="4" width="18" height="6" rx="1.5" />
-                  <rect x="3" y="14" width="18" height="6" rx="1.5" />
-                  <circle cx="7" cy="7" r="1" fill="currentColor" stroke="none" />
-                  <circle cx="7" cy="17" r="1" fill="currentColor" stroke="none" />
-                </svg>
+            {placedComponents.length === 0 ? (
+              <div className="flex-1 flex flex-col justify-center items-center p-6 text-center">
+                <div
+                  className="w-11 h-11 rounded-[var(--radius-card)] flex items-center justify-center border mb-3"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--accent-primary)",
+                  }}
+                >
+                  <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="3" y="4" width="18" height="6" rx="1.5" />
+                    <rect x="3" y="14" width="18" height="6" rx="1.5" />
+                    <circle cx="7" cy="7" r="1" fill="currentColor" stroke="none" />
+                    <circle cx="7" cy="17" r="1" fill="currentColor" stroke="none" />
+                  </svg>
+                </div>
+                <h4 className="text-[12px] font-semibold" style={{ color: "var(--text-primary)" }}>
+                  No Placed Components
+                </h4>
+                <p className="text-[11px] mt-1.5 leading-relaxed max-w-[220px]" style={{ color: "var(--text-muted)" }}>
+                  Placed circuit instances will appear here by designator, type, and active value for quick canvas selection.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("components")}
+                  className="mt-4 px-3 py-1.5 rounded-[var(--radius-control)] text-[11.5px] font-medium border cb-interactive"
+                >
+                  Browse Components
+                </button>
               </div>
-              <h4 className="text-[12px] font-semibold" style={{ color: "var(--text-primary)" }}>
-                No Placed Components
-              </h4>
-              <p className="text-[11px] mt-1.5 leading-relaxed max-w-[220px]" style={{ color: "var(--text-muted)" }}>
-                Placed circuit instances will appear here by designator, type, and active value for quick canvas selection.
-              </p>
-              <button
-                type="button"
-                onClick={() => setActiveTab("components")}
-                className="mt-4 px-3 py-1.5 rounded-[var(--radius-control)] text-[11.5px] font-medium border cb-interactive"
-              >
-                Browse Components
-              </button>
-            </div>
+            ) : (
+              <div className="flex-1 overflow-y-auto divide-y" style={{ borderColor: "var(--border-subtle)" }}>
+                {placedComponents.map((comp) => {
+                  const isSelected = comp.id === selectedComponentId;
+                  return (
+                    <button
+                      key={comp.id}
+                      type="button"
+                      onClick={() => onSelectPlacedComponent?.(comp.id)}
+                      className="w-full px-3 py-2 text-left grid grid-cols-[56px_1fr_auto] items-center gap-2 text-xs transition-colors cursor-pointer select-none cb-interactive-surface"
+                      style={{
+                        backgroundColor: isSelected ? "var(--bg-elevated)" : undefined,
+                        boxShadow: isSelected ? "inset 2px 0 0 0 var(--accent-primary)" : undefined,
+                      }}
+                      data-testid={`workspace-item-${comp.designator}`}
+                    >
+                      <span
+                        className="px-1.5 py-0.5 rounded font-mono text-[11px] font-bold border inline-block w-fit"
+                        style={{
+                          backgroundColor: isSelected ? "var(--accent-muted)" : "var(--bg-inset)",
+                          borderColor: isSelected ? "var(--accent-primary)" : "var(--border-strong)",
+                          color: isSelected ? "var(--accent-primary)" : "var(--text-primary)",
+                        }}
+                      >
+                        {comp.designator}
+                      </span>
+                      <span
+                        className="truncate text-[11.5px]"
+                        style={{
+                          color: isSelected ? "var(--text-primary)" : "var(--text-secondary)",
+                          fontWeight: isSelected ? 600 : 400,
+                        }}
+                      >
+                        {formatComponentType(comp.type)}
+                      </span>
+                      <span
+                        className="font-mono text-[11px] font-medium text-right truncate"
+                        style={{
+                          color: isSelected ? "var(--accent-primary)" : "var(--text-muted)",
+                        }}
+                      >
+                        {formatComponentValue(comp)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>

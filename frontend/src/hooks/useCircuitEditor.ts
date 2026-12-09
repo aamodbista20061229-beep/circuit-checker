@@ -14,8 +14,10 @@ import {
   createDefaultComponent,
   createEmptyCircuitDocument,
   generateEntityId,
+  getTerminalOffsets,
   nextUniqueDesignator,
   snapComponentCenterForTerminals,
+  splitWireAndAttachEndpoint,
   splitWireAtJunction,
 } from "../utils/circuitAdapter";
 import { SCHEMATIC_GRID_SIZE } from "../utils/canvasGeometry";
@@ -254,7 +256,7 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
   );
 
   const connectEndpoints = useCallback(
-    (source: EndpointRef, target: EndpointRef, idOverride?: string): string | null => {
+    (source: EndpointRef, target: EndpointRef, idOverride?: string, waypoints: Position[] = []): string | null => {
       if (
         source.kind === target.kind &&
         ((source.kind === "terminal" &&
@@ -269,13 +271,142 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
       }
       const wireId = idOverride ?? `wire_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
       commit((doc) => {
-        const wire: WireConnection = { id: wireId, source, target, waypoints: [] };
+        const wire: WireConnection = { id: wireId, source, target, waypoints };
         return { ...doc, connections: [...doc.connections, wire] };
       });
       return wireId;
     },
     [commit],
   );
+
+  const updateWireWaypoints = useCallback(
+    (connectionId: string, waypoints: Position[]) => {
+      commit((doc) => ({
+        ...doc,
+        connections: doc.connections.map((w) =>
+          w.id === connectionId ? { ...w, waypoints } : w,
+        ),
+      }));
+    },
+    [commit],
+  );
+
+  const splitWireAndConnect = useCallback(
+    (
+      connectionId: string,
+      position: Position,
+      newEndpoint: EndpointRef,
+      newJunctionId?: string,
+      branchWireId?: string,
+    ): { junctionId: string; branchWireId: string } | null => {
+      let result: { junctionId: string; branchWireId: string } | null = null;
+      commit((doc) => {
+        const res = splitWireAndAttachEndpoint(
+          doc,
+          connectionId,
+          position,
+          newEndpoint,
+          newJunctionId,
+          branchWireId,
+        );
+        if (!res) return doc;
+        result = { junctionId: res.junctionId, branchWireId: res.branchWireId };
+        return res.doc;
+      });
+      return result;
+    },
+    [commit],
+  );
+
+  const placeGroundAttached = useCallback(
+    (
+      position: Position,
+      rotation = 0,
+      target?:
+        | { kind: "terminal"; componentId: string; terminalId: string }
+        | { kind: "junction"; junctionId: string }
+        | { kind: "segment"; connectionId: string; position: Position }
+        | null,
+    ): string => {
+      // Calculate ground center so its terminal pin lands exactly at `position`
+      const offsets = getTerminalOffsets("ground", rotation);
+      const pinOffset = offsets[0] ?? { x: 0, y: -20 };
+      const groundCenter: Position = {
+        x: position.x - pinOffset.x,
+        y: position.y - pinOffset.y,
+      };
+
+      const designator = nextUniqueDesignator("ground", history.present.components);
+      const groundId = `comp_${designator.toLowerCase()}_${Math.random().toString(36).slice(2, 7)}`;
+
+      commit((doc) => {
+        const groundComp = createDefaultComponent("GROUND", groundCenter, doc.components, groundId, rotation);
+        const groundTerminal: EndpointRef = {
+          kind: "terminal",
+          component_id: groundComp.id,
+          terminal_id: groundComp.terminals[0]?.id ?? `${groundComp.id}_gnd`,
+        };
+
+        let nextDoc: CircuitDocument = {
+          ...doc,
+          components: [...doc.components, groundComp],
+        };
+
+        if (target) {
+          if (target.kind === "terminal") {
+            const wireId = `wire_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+            const wire: WireConnection = {
+              id: wireId,
+              source: groundTerminal,
+              target: { kind: "terminal", component_id: target.componentId, terminal_id: target.terminalId },
+              waypoints: [],
+            };
+            nextDoc = { ...nextDoc, connections: [...nextDoc.connections, wire] };
+          } else if (target.kind === "junction") {
+            const wireId = `wire_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+            const wire: WireConnection = {
+              id: wireId,
+              source: groundTerminal,
+              target: { kind: "junction", junction_id: target.junctionId },
+              waypoints: [],
+            };
+            nextDoc = { ...nextDoc, connections: [...nextDoc.connections, wire] };
+          } else if (target.kind === "segment") {
+            // Check if a junction already exists at this exact point
+            const existingJunc = nextDoc.junctions.find(
+              (j) => j.position && Math.abs(j.position.x - target.position.x) < 1e-4 && Math.abs(j.position.y - target.position.y) < 1e-4,
+            );
+
+            if (existingJunc) {
+              const wireId = `wire_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+              const wire: WireConnection = {
+                id: wireId,
+                source: groundTerminal,
+                target: { kind: "junction", junction_id: existingJunc.id },
+                waypoints: [],
+              };
+              nextDoc = { ...nextDoc, connections: [...nextDoc.connections, wire] };
+            } else {
+              const splitRes = splitWireAndAttachEndpoint(
+                nextDoc,
+                target.connectionId,
+                target.position,
+                groundTerminal,
+              );
+              if (splitRes) {
+                nextDoc = splitRes.doc;
+              }
+            }
+          }
+        }
+
+        return nextDoc;
+      });
+      return groundId;
+    },
+    [commit, history.present.components],
+  );
+
 
   const deleteConnection = useCallback(
     (connectionId: string) => {
@@ -332,6 +463,41 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
         if (!prev.has(junctionId)) return prev;
         const next = new Set(prev);
         next.delete(junctionId);
+        return next;
+      });
+    },
+    [commit],
+  );
+
+  const deleteSelectedElements = useCallback(
+    (nodeIds: Set<string>, edgeIds: Set<string>) => {
+      if (nodeIds.size === 0 && edgeIds.size === 0) return;
+      commit((doc) => {
+        const nextComponents = doc.components.filter((c) => !nodeIds.has(c.id));
+        const nextJunctions = doc.junctions.filter((j) => !nodeIds.has(j.id));
+        const nextConnections = doc.connections.filter((w) => {
+          if (edgeIds.has(w.id)) return false;
+          if (w.source.kind === "terminal" && nodeIds.has(w.source.component_id)) return false;
+          if (w.target.kind === "terminal" && nodeIds.has(w.target.component_id)) return false;
+          if (w.source.kind === "junction" && nodeIds.has(w.source.junction_id)) return false;
+          if (w.target.kind === "junction" && nodeIds.has(w.target.junction_id)) return false;
+          return true;
+        });
+        return {
+          ...doc,
+          components: nextComponents,
+          junctions: nextJunctions,
+          connections: nextConnections,
+        };
+      });
+      setSelectedNodeIds((prev) => {
+        const next = new Set(prev);
+        nodeIds.forEach((id) => next.delete(id));
+        return next;
+      });
+      setSelectedEdgeIds((prev) => {
+        const next = new Set(prev);
+        edgeIds.forEach((id) => next.delete(id));
         return next;
       });
     },
@@ -579,7 +745,11 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
     addJunction,
     moveJunction,
     deleteJunction,
+    deleteSelectedElements,
     insertJunctionOnWire,
+    updateWireWaypoints,
+    splitWireAndConnect,
+    placeGroundAttached,
     setAnalysisMode,
   };
 }

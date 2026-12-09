@@ -12,7 +12,7 @@ import {
 } from "@xyflow/react";
 import { Tooltip } from "../ui/Tooltip";
 import { ComponentCatalogItem, ComponentParameters, ComponentType } from "../../types/workspace";
-import { CircuitDocument, EndpointRef, Position } from "../../types/circuit";
+import { CircuitComponent, CircuitDocument, EndpointRef, Position } from "../../types/circuit";
 import {
   projectCircuitToReactFlow,
   snapComponentCenterForTerminals,
@@ -21,7 +21,19 @@ import {
 } from "../../utils/circuitAdapter";
 import { closestPointOnSvgPath, screenToFlow, SCHEMATIC_GRID_SIZE } from "../../utils/canvasGeometry";
 import { DotGridBackground } from "./DotGridBackground";
-import { findWireCrossings } from "../../utils/wireGeometry";
+import {
+  findWireCrossings,
+  findSnapTarget,
+  calculateOrthogonalRoute,
+  simplifyWaypoints,
+  getAllStraightSegments,
+  buildOrthogonalSvgPath,
+  getComponentObstacleBoxes,
+  getWireAttachmentPoints,
+  computeCircuitRouting,
+  type OrthogonalRoutingResult,
+  type SnapTargetResult,
+} from "../../utils/wireGeometry";
 import { SchematicSymbol } from "../symbols/SchematicSymbols";
 import { COMPONENT_CATALOG } from "../../data/componentCatalog";
 import { ComponentNode } from "./ComponentNode";
@@ -48,6 +60,8 @@ const edgeTypes = {
 
 interface CircuitCanvasProps {
   circuit: CircuitDocument;
+  routingMap?: Map<string, OrthogonalRoutingResult>;
+  unroutableConnectionIds?: ReadonlySet<string>;
   selectedCatalogItem: ComponentCatalogItem | null;
   selectedComponentId: string | null;
   selectedJunctionId?: string | null;
@@ -78,13 +92,35 @@ interface CircuitCanvasProps {
     selectOnPlace?: boolean,
     rotation?: number,
   ) => void;
+  onPlaceGroundAttached?: (
+    position: Position,
+    rotation?: number,
+    target?:
+      | { kind: "terminal"; componentId: string; terminalId: string }
+      | { kind: "junction"; junctionId: string }
+      | { kind: "segment"; connectionId: string; position: Position }
+      | null,
+  ) => void;
+  onSplitWireAndConnect?: (
+    connectionId: string,
+    position: Position,
+    newEndpoint: EndpointRef,
+  ) => { junctionId: string; branchWireId: string } | null;
+  onAddJunction?: (position: Position) => string;
   onMoveComponent: (id: string, position: Position) => void;
   onMoveJunction: (id: string, position: Position) => void;
   onRotateComponent: (id: string, deltaDeg?: number, snap?: boolean) => void;
-  onConnectEndpoints: (source: EndpointRef, target: EndpointRef) => void;
+  onConnectEndpoints: (
+    source: EndpointRef,
+    target: EndpointRef,
+    idOverride?: string,
+    waypoints?: Position[],
+  ) => void;
+  onUpdateWireWaypoints?: (connectionId: string, waypoints: Position[]) => void;
   onDeleteComponent: (id: string) => void;
   onDeleteJunction: (id: string) => void;
   onDeleteConnection: (id: string) => void;
+  onDeleteSelected?: (nodeIds: Set<string>, edgeIds: Set<string>) => void;
   onInsertJunctionOnWire: (connectionId: string, position: Position) => void;
   onUpdateParams?: (params: ComponentParameters) => void;
   onClearSelectedComponent?: () => void;
@@ -170,7 +206,7 @@ const CanvasControlsHUD: React.FC<{
           onClick={onToggleGrid}
           aria-pressed={showGrid}
           className="px-2 py-1 rounded-[var(--radius-control)] text-[11px] font-medium cb-ghost-btn"
-          style={{ color: showGrid ? "var(--accent)" : "var(--text-muted)" }}
+          style={{ color: showGrid ? "var(--accent-primary)" : "var(--text-muted)" }}
         >
           Dots
         </button>
@@ -221,6 +257,8 @@ const CanvasControlsHUD: React.FC<{
 
 export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   circuit,
+  routingMap,
+  unroutableConnectionIds,
   selectedCatalogItem,
   selectedComponentId,
   selectedJunctionId,
@@ -245,13 +283,18 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onPasteClipboard,
   canPaste = false,
   onPlaceComponent,
+  onPlaceGroundAttached,
+  onSplitWireAndConnect,
+  onAddJunction,
   onMoveComponent,
   onMoveJunction,
   onRotateComponent,
   onConnectEndpoints,
+  onUpdateWireWaypoints: _onUpdateWireWaypoints,
   onDeleteComponent,
   onDeleteJunction,
   onDeleteConnection,
+  onDeleteSelected,
   onInsertJunctionOnWire,
   onUpdateParams,
   onClearSelectedComponent,
@@ -263,28 +306,129 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const { screenToFlowPosition, getViewport, fitView, setNodes, setEdges } = useReactFlow();
   const [showGrid, setShowGrid] = useState(true);
   const canvasRef = useRef<HTMLElement | null>(null);
+  const [activeTool, setActiveTool] = useState<"SELECT" | "WIRE">("SELECT");
+  const [wireDraft, setWireDraft] = useState<{
+    source: EndpointRef;
+    startPoint: Position;
+    waypoints: Position[];
+  } | null>(null);
+  const [activeCursorPos, setActiveCursorPos] = useState<Position | null>(null);
+  const [activeSnapTarget, setActiveSnapTarget] = useState<SnapTargetResult | null>(null);
+
   const [dragPreview, setDragPreview] = useState<{ type: ComponentType; position: Position } | null>(null);
   const [placementPointerPos, setPlacementPointerPos] = useState<Position | null>(null);
+
   const [livePositions, setLivePositions] = useState<Record<string, Position>>({});
   const pendingPositionsRef = useRef<Map<string, Position>>(new Map());
+
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
     items: ContextMenuItem[];
   } | null>(null);
+  const [warningToast, setWarningToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showWarning = useCallback((msg: string) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setWarningToast(msg);
+    toastTimerRef.current = setTimeout(() => {
+      setWarningToast(null);
+    }, 3000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const effectiveNodeSelection = useMemo(() => {
+    if (selectedNodeIds) return selectedNodeIds;
+    if (selectedComponentId) return new Set([selectedComponentId]);
+    if (selectedJunctionId) return new Set([selectedJunctionId]);
+    return new Set<string>();
+  }, [selectedNodeIds, selectedComponentId, selectedJunctionId]);
+
+  const effectiveEdgeSelection = useMemo(() => {
+    if (selectedEdgeIds) return selectedEdgeIds;
+    if (selectedConnectionId) return new Set([selectedConnectionId]);
+    return new Set<string>();
+  }, [selectedEdgeIds, selectedConnectionId]);
+
+  const effectiveCircuit = useMemo<CircuitDocument>(() => {
+    if (Object.keys(livePositions).length === 0) return circuit;
+    return {
+      ...circuit,
+      components: circuit.components.map((c) => {
+        const live = livePositions[c.id];
+        return live ? ({ ...c, visual: { ...c.visual, position: live } } as CircuitComponent) : c;
+      }),
+      junctions: circuit.junctions.map((j) => {
+        const live = livePositions[j.id];
+        return live ? { ...j, position: live } : j;
+      }),
+    };
+  }, [circuit, livePositions]);
+
+  const routingState = useMemo(() => {
+    if (Object.keys(livePositions).length === 0 && routingMap) {
+      return {
+        routingMap,
+        unroutableConnectionIds: unroutableConnectionIds ?? new Set<string>(),
+        allStraightSegments: getAllStraightSegments(effectiveCircuit),
+      };
+    }
+    return computeCircuitRouting(effectiveCircuit);
+  }, [effectiveCircuit, livePositions, routingMap, unroutableConnectionIds]);
+
+  const crossingBridges = useMemo(
+    () => findWireCrossings(effectiveCircuit, effectiveEdgeSelection, routingState.allStraightSegments),
+    [effectiveCircuit, effectiveEdgeSelection, routingState.allStraightSegments],
+  );
+
+  const allStraightSegments = routingState.allStraightSegments;
+
+  const getSafeFlowPosition = useCallback(
+    (clientX?: number, clientY?: number): Position => {
+      const cx = typeof clientX === "number" && Number.isFinite(clientX) ? clientX : 0;
+      const cy = typeof clientY === "number" && Number.isFinite(clientY) ? clientY : 0;
+      try {
+        const pos = screenToFlowPosition({ x: cx, y: cy });
+        if (Number.isFinite(pos?.x) && Number.isFinite(pos?.y)) {
+          return pos;
+        }
+      } catch {
+        // fallback to raw client coordinates if React Flow's container layout is not initialized (e.g. in test environments)
+      }
+      return { x: cx, y: cy };
+    },
+    [screenToFlowPosition],
+  );
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent) => {
+      const flowPos = getSafeFlowPosition(e.clientX, e.clientY);
+      setActiveCursorPos(flowPos);
+
+      if (activeTool === "WIRE" || activePlacementItem) {
+        const snap = findSnapTarget(flowPos, effectiveCircuit, allStraightSegments, 15, SCHEMATIC_GRID_SIZE);
+        setActiveSnapTarget(snap);
+      } else {
+        setActiveSnapTarget(null);
+      }
+
       if (activePlacementItem) {
-        const flowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY });
         setPlacementPointerPos(flowPos);
       }
     },
-    [activePlacementItem, screenToFlowPosition],
+    [activePlacementItem, activeTool, effectiveCircuit, allStraightSegments, getSafeFlowPosition],
   );
 
   const handlePointerLeave = useCallback(() => {
     setPlacementPointerPos(null);
+    setActiveCursorPos(null);
+    setActiveSnapTarget(null);
   }, []);
 
   // Deterministic drag-stop reconciliation: clear pending positions when circuit state reflects them
@@ -303,21 +447,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     setContextMenu(null);
   }, []);
 
-  const effectiveNodeSelection = useMemo(() => {
-    if (selectedNodeIds) return selectedNodeIds;
-    if (selectedComponentId) return new Set([selectedComponentId]);
-    if (selectedJunctionId) return new Set([selectedJunctionId]);
-    return new Set<string>();
-  }, [selectedNodeIds, selectedComponentId, selectedJunctionId]);
-
-  const effectiveEdgeSelection = useMemo(() => {
-    if (selectedEdgeIds) return selectedEdgeIds;
-    if (selectedConnectionId) return new Set([selectedConnectionId]);
-    return new Set<string>();
-  }, [selectedEdgeIds, selectedConnectionId]);
-
   const { nodes, edges } = useMemo(() => {
-    const projected = projectCircuitToReactFlow(circuit, effectiveNodeSelection, effectiveEdgeSelection);
+    const projected = projectCircuitToReactFlow(
+      effectiveCircuit,
+      effectiveNodeSelection,
+      effectiveEdgeSelection,
+      routingState.routingMap,
+    );
     return {
       ...projected,
       nodes: projected.nodes.map((n) => {
@@ -331,16 +467,30 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         return n;
       }),
     };
-  }, [circuit, effectiveNodeSelection, effectiveEdgeSelection, livePositions]);
+  }, [effectiveCircuit, effectiveNodeSelection, effectiveEdgeSelection, livePositions, routingState.routingMap]);
 
-  const crossingBridges = useMemo(
-    () => findWireCrossings(circuit, effectiveEdgeSelection),
-    [circuit, effectiveEdgeSelection],
-  );
 
   const junctionIds = useMemo(
     () => new Set(circuit.junctions.map((j) => j.id)),
     [circuit.junctions],
+  );
+
+  const openParameterEditorFor = useCallback(
+    (componentId: string) => {
+      if (!componentId || junctionIds.has(componentId)) return;
+      onSelectNode(componentId);
+      if (onOpenProperties) {
+        onOpenProperties();
+      }
+      setTimeout(() => {
+        const input = document.getElementById("cb-prop-primary-val") as HTMLInputElement | null;
+        if (input) {
+          input.focus();
+          input.select();
+        }
+      }, 30);
+    },
+    [junctionIds, onSelectNode, onOpenProperties],
   );
 
   const handleDragOver = useCallback(
@@ -349,12 +499,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       e.dataTransfer.dropEffect = "copy";
       const rawType = e.dataTransfer.getData("application/circuit-component") as ComponentType;
       if (rawType) {
-        const flowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY });
+        const flowPos = getSafeFlowPosition(e.clientX, e.clientY);
         // Free dragging: preview follows cursor freely without forcing onto grid during drag
         setDragPreview({ type: rawType, position: flowPos });
       }
     },
-    [screenToFlowPosition],
+    [getSafeFlowPosition],
   );
 
   const handleDragLeave = useCallback(() => {
@@ -367,12 +517,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       const rawType = e.dataTransfer.getData("application/circuit-component") as ComponentType;
       setDragPreview(null);
       if (!rawType) return;
-      const flowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY });
+      const flowPos = getSafeFlowPosition(e.clientX, e.clientY);
       // Always snap strictly on drop/release to valid terminal-aligned logical dots
       const pos = snapComponentCenterForTerminals(toBackendType(rawType), flowPos, 0, SCHEMATIC_GRID_SIZE);
       onPlaceComponent(rawType, pos);
     },
-    [screenToFlowPosition, onPlaceComponent],
+    [getSafeFlowPosition, onPlaceComponent],
   );
 
   const handleConnect = useCallback(
@@ -404,7 +554,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       const pointer = { x: event.clientX, y: event.clientY };
       const flowPoint = rect
         ? screenToFlow(pointer, rect, viewport)
-        : screenToFlowPosition(pointer);
+        : getSafeFlowPosition(pointer.x, pointer.y);
 
       const target = event.target instanceof Element ? event.target : null;
       let path =
@@ -540,6 +690,16 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
       if (e.key === "Escape") {
         setDragPreview(null);
+        if (wireDraft) {
+          e.preventDefault();
+          setWireDraft(null);
+          return;
+        }
+        if (activeTool === "WIRE") {
+          e.preventDefault();
+          setActiveTool("SELECT");
+          return;
+        }
         if (activePlacementItem && onClearPlacementMode) {
           e.preventDefault();
           onClearPlacementMode();
@@ -554,11 +714,29 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         return;
       }
 
-      // Tool switches: w, v, h cancel placement mode
+      // Tool switches: L = Wire Mode, V = Select Mode
       if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
         const k = e.key.toLowerCase();
-        if ((k === "w" || k === "v" || k === "h") && activePlacementItem && onClearPlacementMode) {
-          onClearPlacementMode();
+        if (k === "l") {
+          e.preventDefault();
+          if (activePlacementItem && onClearPlacementMode) {
+            onClearPlacementMode();
+          }
+          setActiveTool("WIRE");
+          setWireDraft(null);
+          setActiveSnapTarget(null);
+          return;
+        }
+        if (k === "v") {
+          e.preventDefault();
+          setActiveTool("SELECT");
+          setWireDraft(null);
+          return;
+        }
+        if (k === "w" || k === "h") {
+          if (activePlacementItem && onClearPlacementMode) {
+            onClearPlacementMode();
+          }
         }
       }
 
@@ -606,18 +784,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       if (isEdit) {
         if (selectedComponentId && !junctionIds.has(selectedComponentId)) {
           e.preventDefault();
-          if (onOpenProperties) {
-            onOpenProperties();
-          } else {
-            onSelectNode(selectedComponentId);
-          }
-          setTimeout(() => {
-            const input = document.getElementById("cb-prop-primary-val") as HTMLInputElement | null;
-            if (input) {
-              input.focus();
-              input.select();
-            }
-          }, 0);
+          openParameterEditorFor(selectedComponentId);
           return;
         }
       }
@@ -669,12 +836,61 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         return;
       }
       if (e.key === "Delete" || e.key === "Backspace") {
-        if (selectedConnectionId) {
-          onDeleteConnection(selectedConnectionId);
-        } else if (selectedJunctionId) {
-          onDeleteJunction(selectedJunctionId);
-        } else if (selectedComponentId) {
-          onDeleteComponent(selectedComponentId);
+        const totalSelectedNodes = effectiveNodeSelection.size;
+        const totalSelectedEdges = effectiveEdgeSelection.size;
+        const totalSelected = totalSelectedNodes + totalSelectedEdges;
+
+        if (totalSelected === 0) return;
+
+        if (totalSelected === 1) {
+          if (effectiveEdgeSelection.size === 1) {
+            const edgeId = Array.from(effectiveEdgeSelection)[0];
+            e.preventDefault();
+            onDeleteConnection(edgeId);
+          } else if (effectiveNodeSelection.size === 1) {
+            const nodeId = Array.from(effectiveNodeSelection)[0];
+            e.preventDefault();
+            if (junctionIds.has(nodeId)) {
+              onDeleteJunction(nodeId);
+            } else {
+              onDeleteComponent(nodeId);
+            }
+          } else if (selectedConnectionId) {
+            e.preventDefault();
+            onDeleteConnection(selectedConnectionId);
+          } else if (selectedJunctionId) {
+            e.preventDefault();
+            onDeleteJunction(selectedJunctionId);
+          } else if (selectedComponentId) {
+            e.preventDefault();
+            onDeleteComponent(selectedComponentId);
+          }
+          return;
+        }
+
+        const totalComponents = circuit.components.length;
+        const totalJunctions = circuit.junctions.length;
+        const totalConnections = circuit.connections.length;
+        const totalDeletable = totalComponents + totalJunctions + totalConnections;
+
+        const isEntireCircuitSelected =
+          totalDeletable > 1 &&
+          circuit.components.every((c) => effectiveNodeSelection.has(c.id)) &&
+          circuit.junctions.every((j) => effectiveNodeSelection.has(j.id)) &&
+          circuit.connections.every((w) => effectiveEdgeSelection.has(w.id));
+
+        if (isEntireCircuitSelected) {
+          e.preventDefault();
+          showWarning("All elements are selected. Deselect some elements before deleting.");
+          return;
+        }
+
+        if (totalSelected > 1) {
+          e.preventDefault();
+          if (onDeleteSelected) {
+            onDeleteSelected(new Set(effectiveNodeSelection), new Set(effectiveEdgeSelection));
+          }
+          return;
         }
       } else if (
         e.key.toLowerCase() === "r" &&
@@ -714,10 +930,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     onDeleteComponent,
     onDeleteJunction,
     onDeleteConnection,
+    onDeleteSelected,
     onRotateComponent,
     onUndo,
     onRedo,
     contextMenu,
+    wireDraft,
+    activeTool,
     setNodes,
     setEdges,
   ]);
@@ -749,6 +968,36 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         onNodeDragStop={handleNodeDragStop}
         onNodeClick={(e, node) => {
           if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+          if (activeTool === "WIRE") {
+            const flowPos = getSafeFlowPosition(e.clientX, e.clientY);
+            const snap = findSnapTarget(flowPos, effectiveCircuit, allStraightSegments, 20, SCHEMATIC_GRID_SIZE);
+            if (snap.target.kind === "terminal" || snap.target.kind === "junction") {
+              const clickedEndpoint: EndpointRef =
+                snap.target.kind === "terminal"
+                  ? { kind: "terminal", component_id: snap.target.componentId, terminal_id: snap.target.terminalId }
+                  : { kind: "junction", junction_id: snap.target.junctionId };
+
+              if (!wireDraft) {
+                setWireDraft({
+                  source: clickedEndpoint,
+                  startPoint: snap.point,
+                  waypoints: [],
+                });
+                return;
+              } else {
+                // Complete wire
+                const prevPt = wireDraft.waypoints.length > 0
+                  ? wireDraft.waypoints[wireDraft.waypoints.length - 1]
+                  : wireDraft.startPoint;
+                const legWaypoints = calculateOrthogonalRoute(prevPt, snap.point);
+                const fullWaypoints = simplifyWaypoints([...wireDraft.waypoints, ...legWaypoints]);
+                onConnectEndpoints(wireDraft.source, clickedEndpoint, undefined, fullWaypoints);
+                setWireDraft(null);
+                return;
+              }
+            }
+          }
+
           if (activePlacementItem && onClearPlacementMode) {
             onClearPlacementMode();
           }
@@ -757,27 +1006,186 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         }}
         onNodeDoubleClick={(e, node) => {
           if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+          if (activeTool === "WIRE") return;
           if (activePlacementItem && onClearPlacementMode) {
             onClearPlacementMode();
           }
-          onSelectNode(node.id);
-          onSelectEdge(null);
+          openParameterEditorFor(node.id);
         }}
         onEdgeClick={(e, edge) => {
           if (e.ctrlKey || e.metaKey || e.shiftKey) return;
-          if (activePlacementItem && onClearPlacementMode) {
-            onClearPlacementMode();
+          if (activeTool === "WIRE") {
+            const flowPos = getSafeFlowPosition(e.clientX, e.clientY);
+            const snap = findSnapTarget(flowPos, effectiveCircuit, allStraightSegments, 20, SCHEMATIC_GRID_SIZE);
+            if (snap.target.kind === "segment") {
+              const segTarget = snap.target;
+              if (!wireDraft) {
+                // Click on wire segment to start wiring: split wire at snap.point and use junction as start
+                const newJId = onAddJunction ? onAddJunction(snap.point) : `junc_${Date.now()}`;
+                onInsertJunctionOnWire(segTarget.connectionId, snap.point);
+                setWireDraft({
+                  source: { kind: "junction", junction_id: newJId },
+                  startPoint: snap.point,
+                  waypoints: [],
+                });
+                return;
+              } else {
+                // Complete wire on wire segment: split wire at snap.point with junction and connect wire draft to it
+                const prevPt = wireDraft.waypoints.length > 0
+                  ? wireDraft.waypoints[wireDraft.waypoints.length - 1]
+                  : wireDraft.startPoint;
+                const legWaypoints = calculateOrthogonalRoute(prevPt, snap.point);
+                const fullWaypoints = simplifyWaypoints([...wireDraft.waypoints, ...legWaypoints]);
+                if (onSplitWireAndConnect) {
+                  onSplitWireAndConnect(segTarget.connectionId, snap.point, wireDraft.source);
+                } else {
+                  const newJId = onAddJunction ? onAddJunction(snap.point) : `junc_${Date.now()}`;
+                  onInsertJunctionOnWire(segTarget.connectionId, snap.point);
+                  onConnectEndpoints(wireDraft.source, { kind: "junction", junction_id: newJId }, undefined, fullWaypoints);
+                }
+                setWireDraft(null);
+                return;
+              }
+            }
+          }
+
+          if (activePlacementItem) {
+            if (activePlacementItem.type === "GROUND" && onPlaceGroundAttached) {
+              const flowPos = resolveEdgeInsertionPoint(e, edge.id);
+              onPlaceGroundAttached(flowPos, placementRotation ?? 0, {
+                kind: "segment",
+                connectionId: edge.id,
+                position: flowPos,
+              });
+              return;
+            }
+            if (onClearPlacementMode) {
+              onClearPlacementMode();
+            }
           }
           onSelectEdge(edge.id);
           onSelectNode(null);
         }}
         onPaneClick={(e) => {
+          if (activeTool === "WIRE") {
+            const flowPos = getSafeFlowPosition(e.clientX, e.clientY);
+            const snap = findSnapTarget(flowPos, effectiveCircuit, allStraightSegments, 15, SCHEMATIC_GRID_SIZE);
+
+            if (!wireDraft) {
+              if (snap.target.kind === "terminal") {
+                setWireDraft({
+                  source: { kind: "terminal", component_id: snap.target.componentId, terminal_id: snap.target.terminalId },
+                  startPoint: snap.point,
+                  waypoints: [],
+                });
+              } else if (snap.target.kind === "junction") {
+                setWireDraft({
+                  source: { kind: "junction", junction_id: snap.target.junctionId },
+                  startPoint: snap.point,
+                  waypoints: [],
+                });
+              } else if (snap.target.kind === "segment") {
+                const segTarget = snap.target;
+                const newJId = onAddJunction ? onAddJunction(snap.point) : `junc_${Date.now()}`;
+                onInsertJunctionOnWire(segTarget.connectionId, snap.point);
+                setWireDraft({
+                  source: { kind: "junction", junction_id: newJId },
+                  startPoint: snap.point,
+                  waypoints: [],
+                });
+              } else {
+                // Click on empty grid in Wire Mode: start draft from a new junction at this grid point
+                const newJId = onAddJunction ? onAddJunction(snap.point) : `junc_${Date.now().toString(36)}`;
+                setWireDraft({
+                  source: { kind: "junction", junction_id: newJId },
+                  startPoint: snap.point,
+                  waypoints: [],
+                });
+              }
+              return;
+            } else {
+              // We have an active draft
+              if (snap.target.kind === "terminal" || snap.target.kind === "junction") {
+                const targetRef: EndpointRef =
+                  snap.target.kind === "terminal"
+                    ? { kind: "terminal", component_id: snap.target.componentId, terminal_id: snap.target.terminalId }
+                    : { kind: "junction", junction_id: snap.target.junctionId };
+                const prevPt = wireDraft.waypoints.length > 0
+                  ? wireDraft.waypoints[wireDraft.waypoints.length - 1]
+                  : wireDraft.startPoint;
+                const legWaypoints = calculateOrthogonalRoute(prevPt, snap.point);
+                const fullWaypoints = simplifyWaypoints([...wireDraft.waypoints, ...legWaypoints]);
+                onConnectEndpoints(wireDraft.source, targetRef, undefined, fullWaypoints);
+                setWireDraft(null);
+                return;
+              } else if (snap.target.kind === "segment") {
+                const segTarget = snap.target;
+                const prevPt = wireDraft.waypoints.length > 0
+                  ? wireDraft.waypoints[wireDraft.waypoints.length - 1]
+                  : wireDraft.startPoint;
+                const legWaypoints = calculateOrthogonalRoute(prevPt, snap.point);
+                const fullWaypoints = simplifyWaypoints([...wireDraft.waypoints, ...legWaypoints]);
+                if (onSplitWireAndConnect) {
+                  onSplitWireAndConnect(segTarget.connectionId, snap.point, wireDraft.source);
+                } else {
+                  const newJId = onAddJunction ? onAddJunction(snap.point) : `junc_${Date.now()}`;
+                  onInsertJunctionOnWire(segTarget.connectionId, snap.point);
+                  onConnectEndpoints(wireDraft.source, { kind: "junction", junction_id: newJId }, undefined, fullWaypoints);
+                }
+                setWireDraft(null);
+                return;
+              } else {
+                // Click on empty grid: add intermediate waypoint
+                const prevPt = wireDraft.waypoints.length > 0
+                  ? wireDraft.waypoints[wireDraft.waypoints.length - 1]
+                  : wireDraft.startPoint;
+                const legWaypoints = calculateOrthogonalRoute(prevPt, snap.point);
+                const nextWaypoints = simplifyWaypoints([
+                  ...wireDraft.waypoints,
+                  ...legWaypoints,
+                  snap.point,
+                ]);
+                setWireDraft({
+                  ...wireDraft,
+                  waypoints: nextWaypoints,
+                });
+                return;
+              }
+            }
+          }
+
           if (activePlacementItem) {
-            const flowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY });
+            const flowPos = getSafeFlowPosition(e.clientX, e.clientY);
             const rot = placementRotation ?? 0;
+            const snap = findSnapTarget(flowPos, effectiveCircuit, allStraightSegments, 15, SCHEMATIC_GRID_SIZE);
+
+            if (activePlacementItem.type === "GROUND" && onPlaceGroundAttached) {
+              if (snap.target.kind === "terminal") {
+                onPlaceGroundAttached(snap.point, rot, {
+                  kind: "terminal",
+                  componentId: snap.target.componentId,
+                  terminalId: snap.target.terminalId,
+                });
+                return;
+              } else if (snap.target.kind === "junction") {
+                onPlaceGroundAttached(snap.point, rot, {
+                  kind: "junction",
+                  junctionId: snap.target.junctionId,
+                });
+                return;
+              } else if (snap.target.kind === "segment") {
+                onPlaceGroundAttached(snap.point, rot, {
+                  kind: "segment",
+                  connectionId: snap.target.connectionId,
+                  position: snap.point,
+                });
+                return;
+              }
+            }
+
             const snappedPos = snapComponentCenterForTerminals(
               toBackendType(activePlacementItem.type),
-              flowPos,
+              snap.point,
               rot,
               SCHEMATIC_GRID_SIZE,
             );
@@ -801,7 +1209,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               onDelete: () => onDeleteJunction(node.id),
             })
             : buildComponentMenuItems({
-              onEditParameters: () => onSelectNode(node.id),
+              onEditParameters: () => openParameterEditorFor(node.id),
               onRotateCW: () => onRotateComponent(node.id, 90, true),
               onRotateCCW: () => onRotateComponent(node.id, -90, true),
               onDelete: () => onDeleteComponent(node.id),
@@ -847,10 +1255,101 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         panActivationKeyCode={null}
         className="w-full h-full"
         proOptions={{ hideAttribution: true }}
+        deleteKeyCode={null}
         defaultEdgeOptions={{ type: "circuitWire" }}
       >
         {/* Dotted Schematic Workspace (20px minor / 100px major logical grid) */}
         <DotGridBackground showGrid={showGrid} />
+
+        {/* Wire Attachment Dots Highlight when in Wire Mode or placing Ground */}
+        {(activeTool === "WIRE" || (activePlacementItem && activePlacementItem.type === "GROUND")) && (
+          <ViewportPortal>
+            <svg
+              data-testid="wire-attachment-dots"
+              className="absolute inset-0 pointer-events-none overflow-visible w-full h-full"
+              style={{ zIndex: 12 }}
+            >
+              {getWireAttachmentPoints(allStraightSegments, SCHEMATIC_GRID_SIZE).map((pt) => {
+                const isSnapped =
+                  activeSnapTarget &&
+                  Math.abs(activeSnapTarget.point.x - pt.x) < 1 &&
+                  Math.abs(activeSnapTarget.point.y - pt.y) < 1;
+                return (
+                  <circle
+                    key={`wire_dot_${pt.x}_${pt.y}`}
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={isSnapped ? 4 : 2.5}
+                    fill={isSnapped ? "var(--accent-primary, #3b82f6)" : "var(--accent-primary, #3b82f6)"}
+                    opacity={isSnapped ? 1 : 0.65}
+                    stroke="var(--bg-main, #0B0D11)"
+                    strokeWidth={1}
+                  />
+                );
+              })}
+            </svg>
+          </ViewportPortal>
+        )}
+
+        {/* Live Snap Target Indicator */}
+        {activeSnapTarget && (activeTool === "WIRE" || activePlacementItem) && (
+          <ViewportPortal>
+            <div
+              data-testid="snap-indicator"
+              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full z-30"
+              style={{
+                left: activeSnapTarget.point.x,
+                top: activeSnapTarget.point.y,
+                width: 10,
+                height: 10,
+                border: "2px solid var(--accent-primary, #3b82f6)",
+                backgroundColor: "rgba(59, 130, 246, 0.35)",
+              }}
+            />
+          </ViewportPortal>
+        )}
+
+        {/* Live Point-to-Point Wire Draft Preview */}
+        {wireDraft && activeCursorPos && (
+          <ViewportPortal>
+            {(() => {
+              const targetPt = activeSnapTarget ? activeSnapTarget.point : snapToGrid(activeCursorPos, SCHEMATIC_GRID_SIZE);
+              const prevPt = wireDraft.waypoints.length > 0
+                ? wireDraft.waypoints[wireDraft.waypoints.length - 1]
+                : wireDraft.startPoint;
+              const obstacles = getComponentObstacleBoxes(effectiveCircuit);
+              const legWps = calculateOrthogonalRoute(prevPt, targetPt, false, obstacles);
+              const allWps = [...wireDraft.waypoints, ...legWps];
+              const pathD = buildOrthogonalSvgPath([wireDraft.startPoint, ...allWps, targetPt]);
+
+              return (
+                <svg
+                  data-testid="wire-draft-preview"
+                  className="absolute inset-0 pointer-events-none overflow-visible w-full h-full"
+                  style={{ zIndex: 25 }}
+                >
+                  <path
+                    d={pathD}
+                    stroke="var(--accent-primary, #3b82f6)"
+                    strokeWidth={2}
+                    strokeDasharray="4 3"
+                    fill="none"
+                  />
+                  {allWps.map((p, idx) => (
+                    <rect
+                      key={`draft_wp_${idx}`}
+                      x={p.x - 3}
+                      y={p.y - 3}
+                      width={6}
+                      height={6}
+                      fill="var(--accent-primary, #3b82f6)"
+                    />
+                  ))}
+                </svg>
+              );
+            })()}
+          </ViewportPortal>
+        )}
 
         {/* Wire Bridges Overlay (dedicated SVG above edges in ViewportPortal) */}
         {crossingBridges.length > 0 && (
@@ -864,19 +1363,21 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 left: 0,
                 zIndex: 10,
                 pointerEvents: "none",
+                overflow: "visible",
               }}
             >
               {crossingBridges.map((bridge) => (
                 <g key={bridge.id} data-testid={`wire-bridge-${bridge.id}`}>
-                  {/* Straight background-colored centerline mask covering the crossed vertical wire */}
+                  {/* Background-colored mask covering straight horizontal wire and interrupting vertical wire */}
                   <path
                     d={bridge.maskPath}
-                    stroke="var(--canvas-bg, #0B0D11)"
-                    strokeWidth={bridge.selected ? 6 : 5}
+                    stroke="var(--bg-main, #0B0D11)"
+                    strokeWidth={bridge.selected ? 7 : 6}
                     strokeLinecap="round"
+                    strokeLinejoin="round"
                     fill="none"
                   />
-                  {/* Curved bridge arc restoring the horizontal wire over the crossing */}
+                  {/* Upward semicircular bridge arc restoring the horizontal wire over the crossing */}
                   <path
                     d={bridge.arcPath}
                     stroke={bridge.selected ? "var(--accent-primary)" : "var(--text-secondary)"}
@@ -1038,6 +1539,35 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
           items={contextMenu.items}
           onClose={closeContextMenu}
         />
+      )}
+      {warningToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="deletion-warning-toast"
+          className="absolute bottom-6 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-[var(--radius-card)] border flex items-center gap-2 text-[12px] font-medium shadow-lg select-none pointer-events-none"
+          style={{
+            backgroundColor: "var(--bg-elevated)",
+            borderColor: "var(--border-strong)",
+            color: "var(--text-primary)",
+            boxShadow: "var(--shadow-panel)",
+          }}
+        >
+          <svg
+            className="w-4 h-4 shrink-0 text-amber-500"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+            <line x1="12" y1="9" x2="12" y2="13" />
+            <line x1="12" y1="17" x2="12.01" y2="17" />
+          </svg>
+          <span>{warningToast}</span>
+        </div>
       )}
     </main>
   );

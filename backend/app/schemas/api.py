@@ -99,12 +99,20 @@ class SimulateRequest(BaseModel):
     verify_with_ngspice: bool = False
 
 
+class SimulateCircuitRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    circuit: CircuitDocument
+    analysis: AnalysisConfig
+    engine: str = Field(default="mna")
+
+
 class SimulationResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     run_id: str
-    project_id: str
-    revision: int
+    project_id: str | None = None
+    revision: int | None = None
     mode: AnalysisMode
     status: Literal["completed", "failed"]
     result: dict[str, Any] | None = None

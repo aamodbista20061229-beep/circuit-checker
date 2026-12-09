@@ -20,12 +20,14 @@ export const JunctionNode: React.FC<NodeProps> = ({ selected }) => {
         isConnectableStart
         isConnectableEnd
         style={{
-          width: 14,
-          height: 14,
+          width: 0,
+          height: 0,
+          minWidth: 0,
+          minHeight: 0,
           opacity: 0,
-          top: 0,
-          left: 0,
-          transform: "none",
+          top: "50%",
+          left: "50%",
+          transform: "translate(-50%, -50%)",
         }}
       />
     </div>

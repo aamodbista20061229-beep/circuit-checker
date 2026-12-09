@@ -73,6 +73,20 @@ def build_electrical_graph(circuit: CircuitDocument) -> ElectricalGraph:
     for conn in circuit.connections:
         dsu.union(_endpoint_to_key(conn.source), _endpoint_to_key(conn.target))
 
+    # Global EDA Ground: all Ground symbols share the same global electrical reference node (0 V)
+    sorted_ground_terminals = sorted(ground_terminals)
+    if sorted_ground_terminals:
+        primary_gnd_key: _ElementKey = (
+            "T",
+            sorted_ground_terminals[0].component_id,
+            sorted_ground_terminals[0].terminal_id,
+        )
+        for g_term in sorted_ground_terminals[1:]:
+            dsu.union(
+                primary_gnd_key,
+                ("T", g_term.component_id, g_term.terminal_id),
+            )
+
     # Group elements by DSU root
     groups: dict[_ElementKey, tuple[list[TerminalKey], list[str]]] = defaultdict(
         lambda: ([], [])

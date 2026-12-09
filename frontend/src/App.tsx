@@ -1,17 +1,23 @@
 import React, { useMemo, useState } from "react";
-import { ReactFlowProvider } from "@xyflow/react";
+import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import { ThemeProvider } from "./context/ThemeContext";
 import { TopToolbar } from "./components/layout/TopToolbar";
 import { ComponentLibrary } from "./components/library/ComponentLibrary";
 import { CircuitCanvas } from "./components/canvas/CircuitCanvas";
 import { COMPONENT_CATALOG } from "./data/componentCatalog";
 import { useCircuitEditor } from "./hooks/useCircuitEditor";
+import { useSimulation } from "./hooks/useSimulation";
 import { AnalysisMode, ComponentCatalogItem } from "./types/workspace";
+import { ResultsDock } from "./components/results/ResultsDock";
+
 import {
   componentToDisplayParams,
   toBackendAnalysisMode,
   toCatalogType,
 } from "./utils/circuitAdapter";
+import { computeCircuitRouting } from "./utils/wireGeometry";
+
+
 
 const WorkspaceApp: React.FC = () => {
   const [analysisMode, setAnalysisMode] = useState<AnalysisMode>("DC");
@@ -19,6 +25,15 @@ const WorkspaceApp: React.FC = () => {
   const [placementRotation, setPlacementRotation] = useState<number>(0);
   const [isPropertiesOpen, setIsPropertiesOpen] = useState<boolean>(false);
   const editor = useCircuitEditor();
+  const routing = useMemo(
+    () => computeCircuitRouting(editor.circuit),
+    [editor.circuit],
+  );
+  const simulation = useSimulation({
+    circuit: editor.circuit,
+    unroutableConnectionIds: routing.unroutableConnectionIds,
+  });
+  const { setCenter, getZoom } = useReactFlow();
 
   const selectedInstance = useMemo(
     () => editor.circuit.components.find((c) => c.id === editor.selectedComponentId) ?? null,
@@ -45,6 +60,22 @@ const WorkspaceApp: React.FC = () => {
     editor.setAnalysisMode(toBackendAnalysisMode(mode));
   };
 
+  const handleSelectPlacedComponent = (id: string) => {
+    editor.setSelectedComponentId(id);
+    setActivePlacementItem(null);
+    const comp = editor.circuit.components.find((c) => c.id === id);
+    if (comp?.visual?.position) {
+      try {
+        setCenter(comp.visual.position.x, comp.visual.position.y, {
+          duration: 300,
+          zoom: getZoom?.() ?? 1,
+        });
+      } catch {
+        // Safe fallback if viewport not yet initialized
+      }
+    }
+  };
+
   return (
     <div
       className="h-screen w-screen flex flex-col overflow-hidden"
@@ -56,11 +87,20 @@ const WorkspaceApp: React.FC = () => {
       <TopToolbar
         analysisMode={analysisMode}
         onAnalysisModeChange={handleAnalysisModeChange}
+        canSimulate={simulation.canSimulate}
+        isSimulating={simulation.isSimulating}
+        isValidating={simulation.isValidating}
+        simulationDisabledReason={simulation.disabledReason}
+        onRunSimulation={() => {
+          void simulation.runSimulation();
+        }}
       />
 
       <div className="flex-1 w-full h-full relative overflow-hidden">
         <CircuitCanvas
           circuit={editor.circuit}
+          routingMap={routing.routingMap}
+          unroutableConnectionIds={routing.unroutableConnectionIds}
           selectedCatalogItem={selectedCatalogItem}
           selectedComponentId={editor.selectedComponentId}
           selectedJunctionId={editor.selectedJunctionId}
@@ -84,14 +124,11 @@ const WorkspaceApp: React.FC = () => {
             setIsPropertiesOpen(false);
           }}
           onOpenProperties={() => {
-            if (editor.selectedComponentId) {
-              setIsPropertiesOpen(true);
-            }
+            setIsPropertiesOpen(true);
           }}
           onSelectNode={(id) => {
             editor.setSelectedComponentId(id);
             if (id) {
-              setIsPropertiesOpen(true);
               setActivePlacementItem(null);
             } else {
               setIsPropertiesOpen(false);
@@ -111,13 +148,18 @@ const WorkspaceApp: React.FC = () => {
           onPasteClipboard={editor.pasteClipboard}
           canPaste={editor.canPaste}
           onPlaceComponent={editor.placeComponent}
+          onPlaceGroundAttached={editor.placeGroundAttached}
+          onSplitWireAndConnect={editor.splitWireAndConnect}
+          onAddJunction={editor.addJunction}
           onMoveComponent={editor.moveComponent}
           onMoveJunction={editor.moveJunction}
           onRotateComponent={editor.rotateComponent}
           onConnectEndpoints={editor.connectEndpoints}
+          onUpdateWireWaypoints={editor.updateWireWaypoints}
           onDeleteComponent={editor.deleteComponent}
           onDeleteJunction={editor.deleteJunction}
           onDeleteConnection={editor.deleteConnection}
+          onDeleteSelected={editor.deleteSelectedElements}
           onInsertJunctionOnWire={editor.insertJunctionOnWire}
           onUpdateParams={(params) => {
             if (selectedInstance) {
@@ -136,12 +178,17 @@ const WorkspaceApp: React.FC = () => {
         <ComponentLibrary
           activePlacementItem={activePlacementItem}
           selectedComponent={activePlacementItem}
+          placedComponents={editor.circuit.components}
+          selectedComponentId={editor.selectedComponentId}
+          onSelectPlacedComponent={handleSelectPlacedComponent}
           onSelectComponent={(item) => {
             setActivePlacementItem((prev) => (prev?.id === item?.id ? null : item));
             setPlacementRotation(0);
           }}
         />
       </div>
+
+      <ResultsDock simulation={simulation} circuit={editor.circuit} />
     </div>
   );
 };

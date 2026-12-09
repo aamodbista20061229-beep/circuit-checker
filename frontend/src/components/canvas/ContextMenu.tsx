@@ -31,7 +31,8 @@ export function buildComponentMenuItems(
   return [
     {
       id: "component-edit-parameters",
-      label: "Edit Parameters",
+      label: "Edit Parameter",
+      shortcut: "E",
       onSelect: actions.onEditParameters,
     },
     {

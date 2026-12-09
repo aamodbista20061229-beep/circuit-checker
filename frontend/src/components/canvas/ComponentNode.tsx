@@ -43,9 +43,11 @@ export const ComponentNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       style={{
         width,
         height,
-        outline: selected ? "1.5px dashed var(--accent-primary)" : "none",
-        outlineOffset: 3,
+        outline: selected ? "1px solid var(--accent-primary)" : "none",
+        outlineOffset: 2,
         borderRadius: 6,
+        backgroundColor: selected ? "var(--accent-muted)" : "transparent",
+        boxShadow: selected ? "0 0 8px rgba(0, 194, 178, 0.12)" : "none",
       }}
     >
       {/*

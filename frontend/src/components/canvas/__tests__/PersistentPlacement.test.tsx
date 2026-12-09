@@ -191,8 +191,9 @@ describe("Persistent Component Placement Mode & Final Corrections", () => {
     fireEvent.keyDown(window, { key: "Escape" });
 
     const node1 = container.querySelector(".react-flow__node")!;
-    // Click node to select it -> opens property panel
+    // Click node to select it, then press 'e' to open property panel
     fireEvent.click(node1);
+    fireEvent.keyDown(window, { key: "e", code: "KeyE" });
     expect(screen.getByText(/Resistance/i)).toBeDefined();
 
     // Close property panel via close button (title="Close property editor" or aria-label="Close")
@@ -242,6 +243,7 @@ describe("Persistent Component Placement Mode & Final Corrections", () => {
 
     const node1 = container.querySelector(".react-flow__node")!;
     fireEvent.click(node1);
+    fireEvent.keyDown(window, { key: "e", code: "KeyE" });
 
     const input = document.getElementById("cb-prop-primary-val") as HTMLInputElement;
     expect(input).not.toBeNull();

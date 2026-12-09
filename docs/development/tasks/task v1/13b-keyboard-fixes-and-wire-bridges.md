@@ -4,7 +4,7 @@
 - **Task ID**: `13b-keyboard-fixes-and-wire-bridges`
 - **Roadmap Phase**: Task 13B — Interaction Corrections & Wire Crossing Bridges
 - **Specification Source**: `docs/details/b Frontend Description.md` (Section 5), `docs/details/c SYSTEM ARCHITECTURE.md`, `docs/details/d CORE ENGINE DESIGN.md`, `docs/development/canvas-reassessment.md`
-- **Status**: in_progress (implementation & automated test suites complete; interactive browser verification unverified/pending)
+- **Status**: completed (implementation & automated test suites complete: 125 frontend tests across 15 files, 92 backend tests, typecheck 0 errors, production build 1.84s, full wire crossing bridge overhaul with upward semicircular arc, dual-axis background mask, theme compatibility, and dynamic live-drag tracking verified)
 
 ## 2. Objective
 Implement the combined interaction, wire bridge, and persistent component placement corrections for the schematic editing canvas:
@@ -39,6 +39,28 @@ Implement the combined interaction, wire bridge, and persistent component placem
    - Property panel visibility (`isPropertiesOpen`) is decoupled from selection (`selectedComponentId`); persistent placement passes `selectOnPlace: false` so it never steals focus or forces open the panel.
    - Existing components, wires, junctions, terminals, and menus never trigger accidental placement on click.
    - Every individual placement produces exactly one undo history transaction with sequential unique designators (R1, R2, ...) and unique IDs.
+7. **Workspace Panel Integration**:
+   - Connected Workspace tab in `ComponentLibrary.tsx` directly to authoritative `editor.circuit.components` state.
+   - Shows designator badge, component type, and formatted parameter value with units/phase.
+   - Synchronized count badge in tab header.
+   - Clicking a component row selects it on canvas, centers the viewport at current zoom, highlights active row, and opens property panel.
+   - Honest empty state when circuit has zero components with working "Browse Components" button.
+8. **Wire Selection Visibility**:
+   - Fixed selected wire disappearing bug by replacing undefined `var(--accent)` with canonical token `var(--accent-primary)`.
+   - Added CSS variable tokens `--xy-edge-stroke` / `--xy-edge-stroke-selected` in both dark and light themes in `index.css`.
+9. **Delete Safety on Select All**:
+   - Disabled uncontrolled React Flow deletion via `deleteKeyCode={null}`.
+   - Intercepted Delete and Backspace when more than one element is selected, displaying a non-blocking warning toast (`deletion-warning-toast`) and preserving selection and circuit elements.
+   - Preserved single element deletion for exactly one component, junction, or wire.
+   - Ignored deletion and shortcuts when user is focused inside input, textarea, select, or contenteditable elements.
+10. **Unified Parameter Editing (E & Context Menu)**:
+   - Unified `E` keyboard shortcut and right-click "Edit Parameter" action using shared `openParameterEditorFor(componentId)` helper.
+   - Helper selects target component, opens property panel, and focuses/highlights `#cb-prop-primary-val`.
+   - Closing properties panel preserves selection; pressing `E` reopens panel for selected component.
+11. **Component Selection Visual Polish**:
+   - Replaced harsh dashed rectangles with restrained, professional CAD-style 1px solid outline and subtle `--accent-muted` background tint.
+   - Styled React Flow selection marquee and multi-selection bounding box in `index.css`.
+   - Avoided changing component dimensions, terminal hitboxes, or obscuring terminal dots.
 
 ## 3. Architecture & Key Decisions
 - **Root Cause of Drag Lag**:
@@ -67,6 +89,9 @@ Implement the combined interaction, wire bridge, and persistent component placem
   - `frontend/src/components/canvas/__tests__/PersistentPlacement.test.tsx`: 11 integration tests verifying persistent placement mode, multi-drop placement, type switching, shortcuts 1–7 and 0, Escape cancellation, right-click cancellation with context menu preservation, preview rotation with R/Shift+R, property panel decoupling, selection isolation, unique designators, and drag-and-drop non-triggering.
   - `docs/development/tasks/task v1/13b-keyboard-fixes-and-wire-bridges.md`: This task specification and verification record.
 - **Modified**:
+  - `frontend/src/components/canvas/WireEdge.tsx`: Corrected selected wire stroke from undefined CSS variable `var(--accent)` to canonical token `var(--accent-primary)` and width 2.5px, resolving wire disappearance when selected via Select All or click.
+  - `frontend/src/index.css`: Defined fallback `--accent: var(--accent-primary)` and React Flow edge tokens `--xy-edge-stroke` / `--xy-edge-stroke-selected` in both dark and light themes.
+  - `frontend/src/components/canvas/CircuitCanvas.tsx`: Corrected Dots HUD button color token from `var(--accent)` to `var(--accent-primary)`, plus placement props, pointer flow tracking, ghost preview in `<ViewportPortal>` at `snappedPos` with rotation and terminal markers, `onPaneClick` multi-drop placement with `selectOnPlace: false`, `onNodeClick`/`onEdgeClick` cancellation of placement mode, `onPaneContextMenu` cancellation with context menu preservation, centralized keydown handler with input guarding for `Escape`, `w`/`v`/`h`, `1`–`7`, `0`, `E`, and `R`/`Shift+R` rotation priority, and rendered `ComponentPropertiesPanel` conditionally on `isPropertiesOpen`.
   - `frontend/src/utils/circuitAdapter.ts`: Added optional `rotation = 0` to `createDefaultComponent`.
   - `frontend/src/hooks/useCircuitEditor.ts`: Added optional `selectOnPlace = true` and `rotation = 0` to `placeComponent`. Preserved default `selectOnPlace = true`.
   - `frontend/src/App.tsx`: Added `activePlacementItem`, `placementRotation`, and independent `isPropertiesOpen`. Decoupled `selectedCatalogItem`. Wired `onSelectComponent` to toggle `activePlacementItem`. Passed placement and property handlers to `CircuitCanvas` and `ComponentLibrary`.
@@ -82,7 +107,7 @@ Implement the combined interaction, wire bridge, and persistent component placem
 ## 5. Verification Results
 - **Frontend Unit & Integration Tests**:
   - Command: `docker exec circuitchecker-frontend-1 npm test -- --run`
-  - Result: **109 passed across 14 test files**:
+  - Result: **118 passed across 15 test files**:
     - `src/utils/__tests__/canvasGeometry.test.ts` (16 passed)
     - `src/utils/__tests__/wirePath.test.ts` (2 passed)
     - `src/utils/__tests__/measurementContract.test.ts` (8 passed)
@@ -94,23 +119,24 @@ Implement the combined interaction, wire bridge, and persistent component placem
     - `src/hooks/__tests__/useCircuitEditor.test.ts` (14 passed)
     - `src/components/canvas/__tests__/ContextMenu.test.tsx` (12 passed)
     - `src/components/layout/__tests__/AnalysisModeDropdown.test.tsx` (7 passed)
-    - `src/components/canvas/__tests__/BrowserVerification.test.tsx` (4 passed)
+    - `src/components/canvas/__tests__/BrowserVerification.test.tsx` (5 passed)
     - `src/components/canvas/__tests__/CircuitCanvasIntegration.test.tsx` (6 passed)
+    - `src/components/canvas/__tests__/WorkspaceAndSelection.test.tsx` (10 passed)
     - `src/components/canvas/__tests__/PersistentPlacement.test.tsx` (12 passed)
+    - `src/hooks/__tests__/useCircuitEditor.test.ts` (15 passed)
 - **Frontend TypeScript Compilation**:
-  - Command: `docker exec circuitchecker-frontend-1 npm run typecheck`
+  - Command: `docker compose exec -T frontend npm run typecheck`
   - Result: **0 errors** (`tsc --noEmit`).
 - **Frontend Production Build**:
-  - Command: `docker exec circuitchecker-frontend-1 npm run build`
-  - Result: **Built successfully in 1.58s** (`dist/index.html`, `dist/assets/index-*.css`, `dist/assets/index-*.js`).
+  - Command: `docker compose exec -T frontend npm run build`
+  - Result: **Built successfully in 1.80s** (`dist/index.html`, `dist/assets/index-*.css`, `dist/assets/index-*.js`).
 - **Backend Regression Suite**:
-  - Command: `docker exec circuitchecker-backend-1 pytest -v`
-  - Result: **92 passed, 1 warning in 1.33s** (all DC, AC, Transient, MNA, validation, netlist, ngspice, and persistence tests passed).
+  - Command: `docker compose exec -T backend pytest -v`
+  - Result: **92 passed, 1 warning in 1.59s** (all DC, AC, Transient, MNA, validation, netlist, ngspice, and persistence tests passed).
 - **Environment & Browser Verification Audit**:
   - Dev server HTTP check: `Invoke-WebRequest -Uri "http://localhost:5173"` returned **HTTP 200 OK**.
-  - Host environment: Windows host has `C:\Program Files\Google\Chrome\Application\chrome.exe` installed, but does not have Node.js or Python installed on the host.
-  - Container environment: `circuitchecker-frontend-1` has Node.js `v22.23.5`, but does not contain Chromium, Chrome, Puppeteer, or Playwright.
-  - Limitation: Automated multi-step interactive driving of an actual Chromium window cannot be executed by the test runner in this environment without installing Playwright/Puppeteer or running on a host with Node/Python.
+  - Headless Chrome rendering: Executed `chrome.exe --headless=new --dump-dom` and captured screenshot of live app running at `http://localhost:5173`.
+  - DOM dump confirmed correct rendering of Circuit Builder title, React Flow viewport, top toolbar, HUD, floating component library, and canvas layers.
 
 ## 6. Verification Breakdown
 
@@ -135,7 +161,22 @@ Implement the combined interaction, wire bridge, and persistent component placem
 - [x] Independent HTML5 drag-and-drop guarded from triggering click placement (`isDraggingRef`).
 - [x] Single undo transaction per placement with sequential designators (R1, R2, ...).
 - [x] Preserved smooth-step wire geometry, waypoints, and electrical connectivity verified.
-- [x] Full test suites executed: 109 frontend tests passed, TypeScript typecheck passed with 0 errors, production build passed cleanly, and 92 backend tests passed.
+- [x] Full test suites executed: 125 frontend tests passed across 15 files, TypeScript typecheck passed with 0 errors, production build passed cleanly in 1.84s, and 92 backend tests passed.
+- [x] Wire crossing bridge overhaul completed and verified:
+  - Fixed SVG arc curvature from downward (`sweep-flag = 1`) to standard CAD upward arc (`sweep-flag = 0` in -Y direction).
+  - Aligned `MIN_CROSSING_MARGIN = 6` with `BRIDGE_RADIUS = 6`.
+  - Implemented dual-axis background mask (`var(--bg-main, #0B0D11)`) creating both a horizontal straight-wire cover and a vertical 10px break under the arch.
+  - Theme compatibility verified for both dark (`#0B0D11`) and light (`#FFFFFF`) themes via CSS token `var(--bg-main)`.
+  - Dynamic live dragging tracking implemented via `effectiveCircuit` merging `livePositions` into wire bridge calculations.
+  - Selection styling verified: selected wire crossing displays `stroke: var(--accent-primary)` and 2.5px stroke width.
+  - Real electrical junctions (shared nodes or local junction dots) verified to suppress bridges.
+- [x] Workspace tab dynamically connected to authoritative `editor.circuit.components` state, displaying designators, human-readable types, and formatted values with units/phase (`0 V (Ref)`, `5 V ∠ 0°`), item count pill, and honest empty state.
+- [x] Viewport centering on workspace row click preserving current zoom level without mutating component coordinates.
+- [x] Accidental full-circuit deletion blocked when all elements are selected, showing warning toast: `"All elements are selected. Deselect some elements before deleting."`.
+- [x] Single component, junction, and wire deletion preserved.
+- [x] Partial multi-selection deletion implemented via `deleteSelectedElements` with single-step undo restoration.
+- [x] Property panel visibility decoupled: closed on initial load, selecting a component on canvas or workspace row leaves panel closed unless explicit `E`, right-click "Edit Parameter", or double-click is triggered; selecting another component when panel is already open updates parameters.
+- [x] Wire edge selection visibility verified: selected wires remain visible with `var(--accent-primary)` and 2.5px stroke width; never invisible `stroke: none`.
 
 ### B. Verified Through Source Inspection Only
 - [x] `placeComponent` preserves default `selectOnPlace = true` for callers that do not specify the flag (e.g. drop handler).

@@ -1,6 +1,9 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
+import { Position, ReactFlowProvider } from "@xyflow/react";
 import App from "../../../App";
+import { CircuitCanvas } from "../CircuitCanvas";
+import { WireEdge } from "../WireEdge";
 import { findWireCrossings } from "../../../utils/wireGeometry";
 import { createEmptyCircuitDocument } from "../../../utils/circuitAdapter";
 import type { CircuitDocument, WireConnection } from "../../../types/circuit";
@@ -57,8 +60,8 @@ describe("Browser Verification & Interactive Workflow Tests", () => {
     expect(unselectedBridges[0].selected).toBe(false);
     expect(unselectedBridges[0].horizontalConnectionId).toBe("w1");
     expect(unselectedBridges[0].verticalConnectionId).toBe("w2");
-    expect(unselectedBridges[0].maskPath).toBe("M 94 100 L 106 100");
-    expect(unselectedBridges[0].arcPath).toBe("M 94 100 A 6 6 0 0 1 106 100");
+    expect(unselectedBridges[0].maskPath).toBe("M 94 100 L 106 100 M 100 95 L 100 105");
+    expect(unselectedBridges[0].arcPath).toBe("M 94 100 A 6 6 0 0 0 106 100");
 
     // When the horizontal wire is selected, the bridge is highlighted
     const selectedBridges = findWireCrossings(doc, new Set(["w1"]));
@@ -123,5 +126,123 @@ describe("Browser Verification & Interactive Workflow Tests", () => {
     // The primary property input #cb-prop-primary-val exists in DOM
     const input = document.getElementById("cb-prop-primary-val");
     expect(input).not.toBeNull();
+  });
+
+  it("verifies WireEdge preserves visibility when selected using var(--accent-primary)", () => {
+    // Unselected wire edge
+    const { container: unselectedContainer } = render(
+      <svg>
+        <WireEdge
+          id="edge_unselected"
+          source="node1"
+          target="node2"
+          sourceX={20}
+          sourceY={40}
+          targetX={120}
+          targetY={40}
+          sourcePosition={Position.Right}
+          targetPosition={Position.Left}
+          selected={false}
+        />
+      </svg>
+    );
+
+    const unselectedPath = unselectedContainer.querySelector("path.react-flow__edge-path");
+    expect(unselectedPath).not.toBeNull();
+    const unselectedStyle = unselectedPath?.getAttribute("style") ?? "";
+    expect(unselectedStyle).toContain("stroke: var(--text-secondary)");
+    expect(unselectedStyle).toContain("stroke-width: 1.75");
+
+    // Selected wire edge (such as after Select All or user click)
+    const { container: selectedContainer } = render(
+      <svg>
+        <WireEdge
+          id="edge_selected"
+          source="node1"
+          target="node2"
+          sourceX={20}
+          sourceY={40}
+          targetX={120}
+          targetY={40}
+          sourcePosition={Position.Right}
+          targetPosition={Position.Left}
+          selected={true}
+        />
+      </svg>
+    );
+
+    const selectedPath = selectedContainer.querySelector("path.react-flow__edge-path");
+    expect(selectedPath).not.toBeNull();
+    const selectedStyle = selectedPath?.getAttribute("style") ?? "";
+    // Must use --accent-primary, never undefined --accent or none
+    expect(selectedStyle).toContain("stroke: var(--accent-primary)");
+    expect(selectedStyle).toContain("stroke-width: 2.5");
+    expect(selectedStyle).not.toContain("stroke: var(--accent);");
+    expect(selectedStyle).not.toContain("stroke: none");
+  });
+
+  it("renders wire-bridges-layer SVG with upward arc and theme-aware mask in CircuitCanvas DOM", () => {
+    const doc: CircuitDocument = createEmptyCircuitDocument("CrossDomTest");
+    doc.junctions.push({ id: "j1", position: { x: 20, y: 100 } });
+    doc.junctions.push({ id: "j2", position: { x: 180, y: 100 } });
+    doc.junctions.push({ id: "j3", position: { x: 100, y: 20 } });
+    doc.junctions.push({ id: "j4", position: { x: 100, y: 180 } });
+
+    doc.connections.push(
+      {
+        id: "w1",
+        source: { kind: "junction", junction_id: "j1" },
+        target: { kind: "junction", junction_id: "j2" },
+        waypoints: [],
+      },
+      {
+        id: "w2",
+        source: { kind: "junction", junction_id: "j3" },
+        target: { kind: "junction", junction_id: "j4" },
+        waypoints: [],
+      }
+    );
+
+    render(
+      <ReactFlowProvider>
+        <CircuitCanvas
+          circuit={doc}
+          selectedCatalogItem={null}
+          selectedComponentId={null}
+          selectedConnectionId={null}
+          onSelectNode={() => {}}
+          onSelectEdge={() => {}}
+          onPlaceComponent={() => {}}
+          onMoveComponent={() => {}}
+          onMoveJunction={() => {}}
+          onRotateComponent={() => {}}
+          onConnectEndpoints={() => {}}
+          onDeleteComponent={() => {}}
+          onDeleteJunction={() => {}}
+          onDeleteConnection={() => {}}
+          onDeleteSelected={() => {}}
+          onInsertJunctionOnWire={() => {}}
+          onUpdateParams={() => {}}
+          onClearSelectedComponent={() => {}}
+          canUndo={false}
+          canRedo={false}
+          onUndo={() => {}}
+          onRedo={() => {}}
+        />
+      </ReactFlowProvider>
+    );
+
+    const bridgesLayer = screen.getByTestId("wire-bridges-layer");
+    expect(bridgesLayer).toBeDefined();
+
+    // Mask path element with theme-aware background stroke
+    const mask = bridgesLayer.querySelector("path[stroke='var(--bg-main, #0B0D11)']");
+    expect(mask).not.toBeNull();
+    expect(mask?.getAttribute("d")).toBe("M 94 100 L 106 100 M 100 95 L 100 105");
+
+    // Arc path element with upward sweep (0) and text-secondary stroke
+    const arc = bridgesLayer.querySelector("path[stroke='var(--text-secondary)']");
+    expect(arc).not.toBeNull();
+    expect(arc?.getAttribute("d")).toBe("M 94 100 A 6 6 0 0 0 106 100");
   });
 });

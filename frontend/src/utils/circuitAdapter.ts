@@ -20,6 +20,7 @@ import {
   rotatePoint2D,
   SCHEMATIC_GRID_SIZE,
 } from "./canvasGeometry";
+import type { OrthogonalRoutingResult } from "./wireGeometry";
 
 const CATALOG_TO_BACKEND: Record<ComponentType, BackendComponentType> = {
   RESISTOR: "resistor",
@@ -266,6 +267,7 @@ export function projectCircuitToReactFlow(
   doc: CircuitDocument,
   selectedNodeIds: ReadonlySet<string> | string | null,
   selectedEdgeIds: ReadonlySet<string> | string | null,
+  routingMap?: Map<string, OrthogonalRoutingResult>,
 ): { nodes: Node[]; edges: Edge[] } {
   const nodeSelectionSet: ReadonlySet<string> =
     selectedNodeIds instanceof Set
@@ -335,7 +337,11 @@ export function projectCircuitToReactFlow(
       target,
       targetHandle,
       selected: edgeSelectionSet.has(conn.id),
-      data: { connection: conn },
+      data: {
+        connection: conn,
+        circuit: doc,
+        routingResult: routingMap?.get(conn.id),
+      },
     };
   });
 
@@ -505,12 +511,63 @@ export function splitWireAtJunction(
   };
 }
 
+/**
+ * Splits an existing wire at position with a new junction, and connects newEndpoint
+ * to the junction with a new branch wire.
+ */
+export function splitWireAndAttachEndpoint(
+  doc: CircuitDocument,
+  connectionId: string,
+  position: Position,
+  newEndpoint: EndpointRef,
+  junctionIdOverride?: string,
+  branchWireIdOverride?: string,
+): { doc: CircuitDocument; junctionId: string; branchWireId: string } | null {
+  const junctionId =
+    junctionIdOverride ??
+    generateEntityId("junc", undefined, new Set(doc.junctions.map((j) => j.id)));
+
+  const splitDoc = splitWireAtJunction(doc, connectionId, position, junctionId);
+  if (!splitDoc) return null;
+
+  const branchWireId =
+    branchWireIdOverride ??
+    generateEntityId("wire", undefined, new Set(splitDoc.connections.map((c) => c.id)));
+
+  const branchWire: WireConnection = {
+    id: branchWireId,
+    source: { kind: "junction", junction_id: junctionId },
+    target: newEndpoint,
+    waypoints: [],
+  };
+
+  return {
+    doc: {
+      ...splitDoc,
+      connections: [...splitDoc.connections, branchWire],
+    },
+    junctionId,
+    branchWireId,
+  };
+}
+
+
 export function snapComponentCenterForTerminals(
   type: BackendComponentType,
   center: Position,
   rotation: number,
   gridSize = SCHEMATIC_GRID_SIZE,
 ): Position {
+  if (type === "ground") {
+    // For ground, anchor its pin directly to the nearest grid coordinate
+    const pinOffset = getTerminalOffsets("ground", rotation)[0] ?? { x: 0, y: -20 };
+    const rawPin = { x: center.x + pinOffset.x, y: center.y + pinOffset.y };
+    const snappedPin = snapToGrid(rawPin, gridSize);
+    return {
+      x: snappedPin.x - pinOffset.x,
+      y: snappedPin.y - pinOffset.y,
+    };
+  }
   const t0 = getTerminalPositions(type, center, rotation)[0];
   const t0Snapped = snapToGrid(t0, gridSize);
   return {

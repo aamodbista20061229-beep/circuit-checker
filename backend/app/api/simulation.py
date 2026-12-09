@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 import json
+import uuid
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
@@ -13,6 +14,7 @@ from app.db.models import ProjectRevision, SimulationRun, Workspace
 from app.db.session import get_db
 from app.engine import SingularCircuitError
 from app.schemas.api import (
+    SimulateCircuitRequest,
     SimulateRequest,
     SimulationResponse,
     ValidateCircuitRequest,
@@ -42,6 +44,59 @@ def _to_simulation_response(run: SimulationRun) -> SimulationResponse:
 def validate_ad_hoc_circuit(payload: ValidateCircuitRequest) -> ValidationResponse:
     """Validate an ad-hoc CircuitDocument without persistence."""
     return validate_circuit_document(payload.circuit)
+
+
+@simulation_router.post("/circuits/simulate", response_model=SimulationResponse)
+def simulate_ad_hoc_circuit(payload: SimulateCircuitRequest) -> SimulationResponse:
+    """Run synchronous DC/AC/Transient simulation on an ad-hoc CircuitDocument without persistence."""
+    if payload.engine not in ("mna", "ngspice"):
+        raise AppError(
+            status_code=422,
+            code="UNSUPPORTED_ENGINE",
+            message=f"Simulation engine '{payload.engine}' is not supported. Supported engines are: 'mna', 'ngspice'.",
+            suggestion="Use 'mna' for primary mathematical simulation or 'ngspice' for independent verification.",
+        )
+
+    now = datetime.now(timezone.utc)
+
+    try:
+        mode, result_dict, ver_dict = run_simulation(
+            payload.circuit,
+            analysis_override=payload.analysis,
+            verify_with_ngspice=(payload.engine == "ngspice"),
+        )
+        return SimulationResponse(
+            run_id=str(uuid.uuid4()),
+            project_id=None,
+            revision=None,
+            mode=mode,
+            status="completed",
+            result=result_dict,
+            error=None,
+            verification=ver_dict,
+            created_at=now,
+        )
+    except SingularCircuitError as exc:
+        raise AppError(
+            status_code=422,
+            code="SINGULAR_CIRCUIT",
+            message=f"Circuit matrix is singular: {exc}",
+            suggestion="Ensure the circuit has a ground reference component (GND) and no floating subcircuits or nodes.",
+        ) from exc
+    except ValueError as exc:
+        raise AppError(
+            status_code=422,
+            code="SIMULATION_VALIDATION_ERROR",
+            message=str(exc),
+            suggestion="Verify that the circuit topology, connections, and analysis parameters are valid.",
+        ) from exc
+    except Exception as exc:
+        raise AppError(
+            status_code=422,
+            code="SOLVER_ERROR",
+            message=f"Simulation solver failed: {exc}",
+            suggestion="Check component values and analysis settings for extreme or non-convergent conditions.",
+        ) from exc
 
 
 @simulation_router.post("/projects/{project_id}/validate", response_model=ValidationResponse)

@@ -115,7 +115,7 @@ def test_wheatstone_bridge_four_nodes() -> None:
     assert graph.ground_node_ids == ("n0",)
 
 
-def test_multiple_ground_symbols_connected_vs_disconnected() -> None:
+def test_multiple_ground_symbols_resolve_to_same_global_ground_node() -> None:
     doc_connected = CircuitDocument.model_validate({
         "circuit_id": "gnd_conn",
         "metadata": {"name": "Connected Grounds"},
@@ -140,8 +140,11 @@ def test_multiple_ground_symbols_connected_vs_disconnected() -> None:
         ],
     })
     g2 = build_electrical_graph(doc_disconnected)
-    assert len(g2.nodes) == 2
-    assert g2.ground_node_ids == ("n0", "n1")
+    # Global EDA Ground: even without an explicit wire, all grounds map to the same node n0
+    assert len(g2.nodes) == 1
+    assert g2.ground_node_ids == ("n0",)
+    assert g2.terminal_to_node[TerminalKey("GND1", "g1")] == "n0"
+    assert g2.terminal_to_node[TerminalKey("GND2", "g2")] == "n0"
 
 
 def test_unconnected_terminals_and_isolated_junctions_preserved() -> None:

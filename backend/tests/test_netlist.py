@@ -88,7 +88,7 @@ def test_all_eight_component_types_and_deep_immutability() -> None:
         net.elements[0].parameters["x"] = 1.0  # type: ignore[index]
 
 
-def test_multiple_disconnected_grounds_not_merged() -> None:
+def test_multiple_disconnected_grounds_merged_into_global_ground() -> None:
     net = _build_all({
         "circuit_id": "two_gnds",
         "metadata": {"name": "Two Disconnected Grounds"},
@@ -102,10 +102,10 @@ def test_multiple_disconnected_grounds_not_merged() -> None:
             {"id": "w2", "source": _term_ref("R1", "R1_2"), "target": _term_ref("GND2", "g2")},
         ],
     })
+    # Both grounds resolve to node 0 (both terminals of R1 connect to reference ground)
     assert net.ground_node_id == "n0"
     assert net.node_map["n0"] == 0
-    assert net.node_map["n1"] == 1
-    assert net.elements[0].nodes == (0, 1)
+    assert net.elements[0].nodes == (0, 0)
 
 
 def test_ungrounded_circuit_numbers_from_one() -> None:

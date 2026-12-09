@@ -5,17 +5,69 @@ import { Tooltip } from "../ui/Tooltip";
 import { LivingLogo } from "./LivingLogo";
 import { AnalysisModeDropdown } from "./AnalysisModeDropdown";
 
-interface TopToolbarProps {
+export interface TopToolbarProps {
   analysisMode: AnalysisMode;
   onAnalysisModeChange: (mode: AnalysisMode) => void;
+  onRunSimulation?: () => void;
+  isSimulating?: boolean;
+  isValidating?: boolean;
+  canSimulate?: boolean;
+  simulationDisabledReason?: string;
 }
 
 export const TopToolbar: React.FC<TopToolbarProps> = ({
   analysisMode,
   onAnalysisModeChange,
+  onRunSimulation,
+  isSimulating = false,
+  isValidating = false,
+  canSimulate = false,
+  simulationDisabledReason,
 }) => {
   const { theme, toggleTheme } = useTheme();
   const [backendHealthy, setBackendHealthy] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const isRunShortcut =
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key === "Enter";
+
+      if (!isRunShortcut) return;
+
+      // Ignore key repeat to prevent duplicate executions
+      if (e.repeat) return;
+
+      // Ignore shortcut when active in text inputs, textareas, selects, or content-editable elements
+      const target = e.target as HTMLElement | null;
+      if (target && typeof target.getAttribute === "function") {
+        const tagName = target.tagName ? target.tagName.toUpperCase() : "";
+        const isEditable =
+          tagName === "INPUT" ||
+          tagName === "TEXTAREA" ||
+          tagName === "SELECT" ||
+          Boolean(target.isContentEditable) ||
+          target.contentEditable === "true" ||
+          target.getAttribute("contenteditable") === "true" ||
+          target.getAttribute("contenteditable") === "" ||
+          Boolean(target.closest?.("[contenteditable='true'], [contenteditable='']"));
+
+        if (isEditable) {
+          return;
+        }
+      }
+
+      if (canSimulate && !isSimulating && onRunSimulation) {
+        e.preventDefault();
+        onRunSimulation();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [canSimulate, isSimulating, onRunSimulation]);
 
   useEffect(() => {
     let isMounted = true;
@@ -206,26 +258,85 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           onAnalysisModeChange={onAnalysisModeChange}
         />
 
-        {/* Primary Simulation CTA (Disabled until solver integration phase) */}
+        {/* Primary Simulation CTA */}
         <Tooltip
-          content="Run Simulation"
-          shortcut="F5"
-          subtitle="Available once components and solver are connected"
+          content={
+            isValidating
+              ? "Validation in Progress"
+              : isSimulating
+              ? "Simulation in Progress"
+              : "Run Simulation"
+          }
+          shortcut={isSimulating ? undefined : "Ctrl+Enter"}
+          subtitle={
+            isValidating
+              ? "Checking circuit topology and electrical rules..."
+              : isSimulating
+              ? "Solving circuit equations with MNA solver..."
+              : !canSimulate
+              ? simulationDisabledReason || "Available once components are placed"
+              : "Execute numerical simulation"
+          }
         >
           <button
             type="button"
-            disabled
-            className="flex items-center gap-1.5 h-[34px] px-3.5 rounded-[var(--radius-control)] text-[12px] font-semibold border cursor-not-allowed opacity-55 cb-focus-ring"
+            data-testid="run-simulation-button"
+            disabled={!canSimulate || isSimulating}
+            onClick={onRunSimulation}
+            aria-label={
+              isValidating
+                ? "Validating circuit..."
+                : isSimulating
+                ? "Simulating circuit..."
+                : !canSimulate && simulationDisabledReason
+                ? `Run Simulation (Disabled: ${simulationDisabledReason})`
+                : "Run Simulation"
+            }
+            aria-busy={isSimulating}
+            className={`flex items-center gap-1.5 h-[34px] px-3.5 rounded-[var(--radius-control)] text-[12px] font-semibold border cb-focus-ring ${
+              !canSimulate || isSimulating
+                ? "cursor-not-allowed opacity-55"
+                : "cursor-pointer opacity-100 hover:opacity-90 active:scale-[0.98]"
+            }`}
             style={{
               backgroundColor: "var(--accent-primary)",
               borderColor: "var(--accent-hover)",
               color: "var(--accent-contrast)",
             }}
           >
-            <svg className="w-3.5 h-3.5 fill-current shrink-0" viewBox="0 0 24 24">
-              <polygon points="6 4 20 12 6 20 6 4" />
-            </svg>
-            <span className="hidden sm:inline">Run Simulation</span>
+            {isSimulating ? (
+              <svg
+                data-testid="simulation-spinner"
+                className="w-3.5 h-3.5 animate-spin shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+              >
+                <circle
+                  className="opacity-25"
+                  cx="12"
+                  cy="12"
+                  r="10"
+                  stroke="currentColor"
+                  strokeWidth="3"
+                />
+                <path
+                  className="opacity-75"
+                  fill="currentColor"
+                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                />
+              </svg>
+            ) : (
+              <svg className="w-3.5 h-3.5 fill-current shrink-0" viewBox="0 0 24 24">
+                <polygon points="6 4 20 12 6 20 6 4" />
+              </svg>
+            )}
+            <span className="hidden sm:inline">
+              {isValidating
+                ? "Validating..."
+                : isSimulating
+                ? "Simulating..."
+                : "Run Simulation"}
+            </span>
           </button>
         </Tooltip>
       </div>

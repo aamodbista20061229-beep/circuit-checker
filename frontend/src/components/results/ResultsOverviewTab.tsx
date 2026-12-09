@@ -1,0 +1,199 @@
+import React from "react";
+import type { SimulationStatus } from "../../hooks/useSimulation";
+import type { MeasurementSnapshot } from "../../types/measurements";
+import type { BackendAnalysisMode, CircuitDocument } from "../../types/circuit";
+import { formatEngineering } from "./unitFormatting";
+
+export interface ResultsOverviewTabProps {
+  status: SimulationStatus;
+  mode: BackendAnalysisMode;
+  snapshot: MeasurementSnapshot | null;
+  circuit: CircuitDocument;
+  isStale: boolean;
+  executionDurationMs: number | null;
+  lastRunTimestamp: number | null;
+  canSimulate: boolean;
+  isSimulating: boolean;
+  engine?: string;
+  onRerun: () => void;
+}
+
+export const ResultsOverviewTab: React.FC<ResultsOverviewTabProps> = ({
+  status,
+  mode,
+  snapshot,
+  circuit,
+  isStale,
+  executionDurationMs,
+  lastRunTimestamp,
+  canSimulate,
+  isSimulating,
+  engine = "MNA Numerical Solver",
+  onRerun,
+}) => {
+  const componentCount = circuit.components.length;
+  const nodeCount = snapshot
+    ? Object.keys(snapshot.connectivity.nodes).length
+    : 0;
+
+  // Derive quick summary stats from snapshot if DC or AC
+  let totalAbsorbedPower = 0;
+  let maxNodeVoltage = 0;
+
+  if (snapshot) {
+    if (snapshot.mode === "dc") {
+      for (const val of Object.values(snapshot.componentPowers)) {
+        if (val.kind === "scalar" && val.value > 0) {
+          totalAbsorbedPower += val.value;
+        }
+      }
+      for (const val of Object.values(snapshot.nodeVoltages)) {
+        if (val.kind === "scalar") {
+          const absV = Math.abs(val.value);
+          if (absV > maxNodeVoltage) maxNodeVoltage = absV;
+        }
+      }
+    } else if (snapshot.mode === "ac") {
+      for (const val of Object.values(snapshot.componentPowers)) {
+        if (val.kind === "phasor" && val.value.real > 0) {
+          totalAbsorbedPower += val.value.real;
+        }
+      }
+      for (const val of Object.values(snapshot.nodeVoltages)) {
+        if (val.kind === "phasor") {
+          const mag = Math.sqrt(
+            val.value.real * val.value.real + val.value.imag * val.value.imag,
+          );
+          if (mag > maxNodeVoltage) maxNodeVoltage = mag;
+        }
+      }
+    }
+  }
+
+  const formattedTime = lastRunTimestamp
+    ? new Date(lastRunTimestamp).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      })
+    : "—";
+
+  return (
+    <div
+      data-testid="results-overview-tab"
+      className="flex flex-col gap-3 p-4 h-full overflow-y-auto text-xs"
+    >
+      {/* Stale Result Warning Banner */}
+      {isStale && (
+        <div
+          data-testid="stale-result-banner"
+          role="status"
+          className="flex items-center justify-between px-3 py-2 rounded border bg-amber-500/10 border-amber-500/30 text-amber-300"
+        >
+          <div className="flex items-center gap-2">
+            <svg
+              className="w-4 h-4 shrink-0 text-amber-400"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+              <line x1="12" y1="9" x2="12" y2="13" />
+              <line x1="12" y1="17" x2="12.01" y2="17" />
+            </svg>
+            <span className="font-medium">
+              Circuit modified — results may be out of date.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onRerun}
+            disabled={!canSimulate || isSimulating}
+            className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            Re-run Simulation
+          </button>
+        </div>
+      )}
+
+      {/* Grid of Key Info Cards */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        {/* Status & Engine Card */}
+        <div className="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-col gap-1">
+          <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+            Solver Engine
+          </span>
+          <span className="font-semibold text-sm text-[var(--text-primary)]">
+            {engine}
+          </span>
+          <span className="text-[11px] text-[var(--text-secondary)]">
+            Mode: <strong className="uppercase">{mode}</strong>
+          </span>
+        </div>
+
+        {/* Execution Timing Card */}
+        <div className="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-col gap-1">
+          <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+            Execution Time
+          </span>
+          <span className="font-semibold text-sm text-[var(--text-primary)]">
+            {executionDurationMs !== null
+              ? `${executionDurationMs.toFixed(1)} ms`
+              : "—"}
+          </span>
+          <span className="text-[11px] text-[var(--text-secondary)]">
+            Last run: {formattedTime}
+          </span>
+        </div>
+
+        {/* Circuit Topology Card */}
+        <div className="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-col gap-1">
+          <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+            Circuit Topology
+          </span>
+          <span className="font-semibold text-sm text-[var(--text-primary)]">
+            {componentCount} components
+          </span>
+          <span className="text-[11px] text-[var(--text-secondary)]">
+            {nodeCount > 0 ? `${nodeCount} electrical nodes` : "Unsolved nodes"}
+          </span>
+        </div>
+
+        {/* Electrical Summary Card */}
+        <div className="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-col gap-1">
+          <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+            Circuit Scale
+          </span>
+          <span className="font-semibold text-sm text-[var(--text-primary)]">
+            {maxNodeVoltage > 0 ? `Max |V|: ${formatEngineering(maxNodeVoltage, "V")}` : "0.000 V"}
+          </span>
+          <span className="text-[11px] text-[var(--text-secondary)]">
+            Total P_abs: {formatEngineering(totalAbsorbedPower, "W")}
+          </span>
+        </div>
+      </div>
+
+      {/* State details & run note */}
+      <div className="mt-1 px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] flex items-center justify-between">
+        <span>
+          Status:{" "}
+          <strong
+            className={`capitalize ${
+              status === "success"
+                ? "text-emerald-400"
+                : status === "error"
+                ? "text-rose-400"
+                : "text-[var(--text-primary)]"
+            }`}
+          >
+            {status}
+          </strong>
+        </span>
+        <span className="text-[var(--text-muted)]">
+          {snapshot ? `Run ID: ${snapshot.runId}` : "No simulation snapshot"}
+        </span>
+      </div>
+    </div>
+  );
+};

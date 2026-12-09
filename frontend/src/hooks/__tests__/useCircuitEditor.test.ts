@@ -501,4 +501,294 @@ describe("Ctrl+C / Ctrl+V Clipboard Operations", () => {
     expect(result.current.circuit.components).toHaveLength(3);
     expect(result.current.circuit.connections).toHaveLength(2);
   });
+
+  it("deletes multiple selected elements in one atomic step and single undo restores them all", () => {
+    const { result } = renderHook(() => useCircuitEditor());
+
+    act(() => {
+      result.current.placeComponent("RESISTOR", { x: 100, y: 100 }, "res_1");
+      result.current.placeComponent("RESISTOR", { x: 200, y: 100 }, "res_2");
+      result.current.placeComponent("RESISTOR", { x: 300, y: 100 }, "res_3");
+    });
+    act(() => {
+      result.current.connectEndpoints(
+        { kind: "terminal", component_id: "res_1", terminal_id: "2" },
+        { kind: "terminal", component_id: "res_2", terminal_id: "1" },
+        "wire_12",
+      );
+      result.current.connectEndpoints(
+        { kind: "terminal", component_id: "res_2", terminal_id: "2" },
+        { kind: "terminal", component_id: "res_3", terminal_id: "1" },
+        "wire_23",
+      );
+    });
+
+    expect(result.current.circuit.components).toHaveLength(3);
+    expect(result.current.circuit.connections).toHaveLength(2);
+
+    // Delete res_1 and res_2 and wire_12 atomically
+    act(() => {
+      result.current.deleteSelectedElements(new Set(["res_1", "res_2"]), new Set(["wire_12"]));
+    });
+
+    // Only res_3 should remain, wire_12 is gone, wire_23 is also cleaned up because res_2 was deleted
+    expect(result.current.circuit.components).toHaveLength(1);
+    expect(result.current.circuit.components[0].id).toBe("res_3");
+    expect(result.current.circuit.connections).toHaveLength(0);
+
+    // One undo restores the entire previous state!
+    act(() => {
+      result.current.undo();
+    });
+
+    expect(result.current.circuit.components).toHaveLength(3);
+    expect(result.current.circuit.connections).toHaveLength(2);
+  });
+
+  it("updates wire waypoints independently and supports undo/redo", () => {
+    const { result } = renderHook(() => useCircuitEditor());
+
+    act(() => {
+      result.current.placeComponent("RESISTOR", { x: 100, y: 100 }, "res_1");
+      result.current.placeComponent("RESISTOR", { x: 300, y: 100 }, "res_2");
+    });
+    act(() => {
+      result.current.connectEndpoints(
+        { kind: "terminal", component_id: "res_1", terminal_id: "2" },
+        { kind: "terminal", component_id: "res_2", terminal_id: "1" },
+        "wire_1",
+      );
+    });
+
+    expect(result.current.circuit.connections[0].waypoints).toEqual([]);
+
+    // Update waypoints
+    const newWaypoints = [
+      { x: 160, y: 100 },
+      { x: 160, y: 160 },
+      { x: 260, y: 160 },
+      { x: 260, y: 100 },
+    ];
+    act(() => {
+      result.current.updateWireWaypoints("wire_1", newWaypoints);
+    });
+
+    expect(result.current.circuit.connections[0].waypoints).toEqual(newWaypoints);
+
+    // Undo reverts waypoints to empty array
+    act(() => {
+      result.current.undo();
+    });
+    expect(result.current.circuit.connections[0].waypoints).toEqual([]);
+
+    // Redo restores waypoints
+    act(() => {
+      result.current.redo();
+    });
+    expect(result.current.circuit.connections[0].waypoints).toEqual(newWaypoints);
+  });
+
+  it("places Ground attached to a wire segment by splitting the wire, creating a junction, and attaching Ground", () => {
+    const { result } = renderHook(() => useCircuitEditor());
+
+    act(() => {
+      result.current.placeComponent("RESISTOR", { x: 100, y: 100 }, "res_1");
+      result.current.placeComponent("RESISTOR", { x: 300, y: 100 }, "res_2");
+    });
+    act(() => {
+      result.current.connectEndpoints(
+        { kind: "terminal", component_id: "res_1", terminal_id: "2" },
+        { kind: "terminal", component_id: "res_2", terminal_id: "1" },
+        "wire_main",
+      );
+    });
+
+    expect(result.current.circuit.components).toHaveLength(2);
+    expect(result.current.circuit.connections).toHaveLength(1);
+    expect(result.current.circuit.junctions).toHaveLength(0);
+
+    // Place Ground attached to the wire segment at (200, 100)
+    act(() => {
+      result.current.placeGroundAttached(
+        { x: 200, y: 100 },
+        0,
+        {
+          kind: "segment",
+          connectionId: "wire_main",
+          position: { x: 200, y: 100 },
+        },
+      );
+    });
+
+    // We should now have 3 components (2 resistors + 1 ground)
+    expect(result.current.circuit.components).toHaveLength(3);
+    const gnd = result.current.circuit.components.find((c) => c.type === "ground");
+    expect(gnd).toBeDefined();
+
+    // A junction should have been created at (200, 100)
+    expect(result.current.circuit.junctions).toHaveLength(1);
+    const junc = result.current.circuit.junctions[0];
+    expect(junc.position).toEqual({ x: 200, y: 100 });
+
+    // The original wire should be split into 2 wires connected to the junction,
+    // plus 1 branch wire connecting Ground to the junction = 3 connections total
+    expect(result.current.circuit.connections).toHaveLength(3);
+
+    // All 3 connections connect to this junction
+    const juncConns = result.current.circuit.connections.filter(
+      (c) =>
+        (c.source.kind === "junction" && c.source.junction_id === junc.id) ||
+        (c.target.kind === "junction" && c.target.junction_id === junc.id),
+    );
+    expect(juncConns).toHaveLength(3);
+
+    // Test deleting the Ground component: should preserve the junction and the two resistor-junction wires!
+    act(() => {
+      result.current.deleteSelectedElements(new Set([gnd!.id]), new Set());
+    });
+
+    expect(result.current.circuit.components).toHaveLength(2);
+    // Junction remains
+    expect(result.current.circuit.junctions).toHaveLength(1);
+    // 2 connections remain (the original path between res_1 and res_2 through junction)
+    expect(result.current.circuit.connections).toHaveLength(2);
+
+    // Undo deletion restores the ground
+    act(() => {
+      result.current.undo();
+    });
+    expect(result.current.circuit.components).toHaveLength(3);
+    expect(result.current.circuit.connections).toHaveLength(3);
+
+    // Undo ground placement restores original single un-split wire!
+    act(() => {
+      result.current.undo();
+    });
+    expect(result.current.circuit.components).toHaveLength(2);
+    expect(result.current.circuit.junctions).toHaveLength(0);
+    expect(result.current.circuit.connections).toHaveLength(1);
+    expect(result.current.circuit.connections[0].id).toBe("wire_main");
+  });
+
+  it("places Ground attached to a terminal and to a junction directly without splitting", () => {
+    const { result } = renderHook(() => useCircuitEditor());
+
+    act(() => {
+      result.current.placeComponent("RESISTOR", { x: 100, y: 100 }, "res_1");
+      result.current.addJunction({ x: 100, y: 200 }, "junc_1");
+    });
+
+    // Attach Ground to terminal 1 of res_1
+    act(() => {
+      result.current.placeGroundAttached(
+        { x: 100, y: 100 },
+        0,
+        {
+          kind: "terminal",
+          componentId: "res_1",
+          terminalId: "1",
+        },
+      );
+    });
+
+    expect(result.current.circuit.components).toHaveLength(2);
+    expect(result.current.circuit.connections).toHaveLength(1);
+    expect(result.current.circuit.connections[0].target).toEqual({
+      kind: "terminal",
+      component_id: "res_1",
+      terminal_id: "1",
+    });
+
+    // Attach second Ground to junc_1
+    act(() => {
+      result.current.placeGroundAttached(
+        { x: 100, y: 200 },
+        0,
+        {
+          kind: "junction",
+          junctionId: "junc_1",
+        },
+      );
+    });
+
+    expect(result.current.circuit.components).toHaveLength(3);
+    expect(result.current.circuit.connections).toHaveLength(2);
+    const juncWire = result.current.circuit.connections.find(
+      (c) => c.target.kind === "junction" && c.target.junction_id === "junc_1",
+    );
+    expect(juncWire).toBeDefined();
+  });
+
+  it("places Ground on wire intermediate grid point, correctly anchoring pin and splitting wire", () => {
+    const { result } = renderHook(() => useCircuitEditor());
+
+    let junc1Id = "";
+    let junc2Id = "";
+    act(() => {
+      junc1Id = result.current.addJunction({ x: 20, y: 100 });
+      junc2Id = result.current.addJunction({ x: 180, y: 100 });
+      result.current.connectEndpoints(
+        { kind: "junction", junction_id: junc1Id },
+        { kind: "junction", junction_id: junc2Id },
+        "wire_h",
+      );
+    });
+
+    expect(result.current.circuit.connections).toHaveLength(1);
+
+    // Place Ground at intermediate grid point (100, 100) on wire_h
+    let gnd1Id = "";
+    act(() => {
+      gnd1Id = result.current.placeGroundAttached(
+        { x: 100, y: 100 },
+        0, // rotation 0 -> pin offset (0, -20)
+        {
+          kind: "segment",
+          connectionId: "wire_h",
+          position: { x: 100, y: 100 },
+        },
+      );
+    });
+
+    expect(gnd1Id).toBeTruthy();
+    const gndComp = result.current.circuit.components.find((c) => c.id === gnd1Id);
+    expect(gndComp).toBeDefined();
+    expect(gndComp?.designator).toBe("GND1");
+    // Ground center must be offset so its terminal pin lands exactly at (100, 100)
+    // Pin offset at 0 deg is (0, -20). Center = (100 - 0, 100 - (-20)) = (100, 120)
+    expect(gndComp?.visual?.position).toEqual({ x: 100, y: 120 });
+    const terms = getTerminalPositions("ground", gndComp!.visual!.position, 0);
+    expect(terms[0]).toEqual({ x: 100, y: 100 });
+
+    // Wire must be split into two segments through the new junction, plus branch wire to ground
+    expect(result.current.circuit.junctions).toHaveLength(3); // junc1, junc2, new junction at (100, 100)
+    const midJunc = result.current.circuit.junctions.find(
+      (j) => j.position?.x === 100 && j.position?.y === 100,
+    );
+    expect(midJunc).toBeDefined();
+    expect(result.current.circuit.connections).toHaveLength(3); // wire_h, wire_h__b, branch to ground
+
+    // Placing another Ground at that same coordinate reuses the existing junction
+    let gnd2Id = "";
+    act(() => {
+      gnd2Id = result.current.placeGroundAttached(
+        { x: 100, y: 100 },
+        0,
+        {
+          kind: "segment",
+          connectionId: "wire_h",
+          position: { x: 100, y: 100 },
+        },
+      );
+    });
+
+    expect(gnd2Id).toBeTruthy();
+    expect(result.current.circuit.components).toHaveLength(2);
+    // Junction count does NOT increase because the junction at (100, 100) is reused
+    expect(result.current.circuit.junctions).toHaveLength(3);
+    const secondGndComp = result.current.circuit.components.find((c) => c.id === gnd2Id);
+    expect(secondGndComp).toBeDefined();
+    expect(secondGndComp?.designator).toBe("GND2");
+    expect(secondGndComp?.visual?.position).toEqual({ x: 100, y: 120 });
+  });
 });

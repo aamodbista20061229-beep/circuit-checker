@@ -21,13 +21,13 @@ describe("context menu item builders", () => {
     });
 
     expect(items.map((item) => item.label)).toEqual([
-      "Edit Parameters",
+      "Edit Parameter",
       "Rotate CW",
       "Rotate CCW",
       "Delete",
     ]);
     expect(items.map((item) => item.shortcut)).toEqual([
-      undefined,
+      "E",
       "R",
       "Shift+R",
       "Del",

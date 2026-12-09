@@ -181,3 +181,71 @@ def test_connectivity_and_rekeyed_nodes_are_deterministic() -> None:
     assert first["connectivity"] == second["connectivity"]
     assert first["node_voltages"] == second["node_voltages"]
     assert list(first["connectivity"]["nodes"]) == list(second["connectivity"]["nodes"])
+
+
+def test_simulation_with_multiple_disconnected_grounds_global_eda() -> None:
+    """Verify that multiple Ground symbols without explicit wire connecting them
+    share global EDA ground (0V) across DC, AC, and Transient simulations."""
+    # Circuit: V1 connects to R1 at top. V1 negative terminal connects to GND1.
+    # R1 other terminal connects to GND2. No explicit wire connects GND1 and GND2.
+    circuit_data = {
+        "schema_version": "1.0",
+        "circuit_id": "multi_gnd_sim",
+        "metadata": {"name": "Multi Ground Simulation"},
+        "analysis": {"mode": "dc"},
+        "components": [
+            {"id": "V1", "designator": "V1", "type": "dc_voltage_source", "parameters": {"voltage": 12.0}, "terminals": _two_terms("V1")},
+            {"id": "R1", "designator": "R1", "type": "resistor", "parameters": {"resistance": 100.0}, "terminals": _two_terms("R1")},
+            {"id": "GND1", "designator": "GND1", "type": "ground", "parameters": {}, "terminals": [{"id": "g1", "name": "gnd", "order": 0}]},
+            {"id": "GND2", "designator": "GND2", "type": "ground", "parameters": {}, "terminals": [{"id": "g2", "name": "gnd", "order": 0}]},
+        ],
+        "junctions": [],
+        "connections": [
+            # Top wire: V1_1 to R1_1
+            {"id": "w1", "source": _term_ref("V1", "V1_1"), "target": _term_ref("R1", "R1_1")},
+            # V1 negative to GND1
+            {"id": "w2", "source": _term_ref("V1", "V1_2"), "target": _term_ref("GND1", "g1")},
+            # R1 other terminal to GND2
+            {"id": "w3", "source": _term_ref("R1", "R1_2"), "target": _term_ref("GND2", "g2")},
+        ],
+    }
+
+    # 1. DC Simulation
+    dc_doc = CircuitDocument.model_validate(circuit_data)
+    mode, result, _ = run_simulation(dc_doc)
+    assert mode == AnalysisMode.DC
+    # Both ground terminals must resolve to the reference node (node 0 / 0V)
+    conn = result["connectivity"]
+    gnd1_node = conn["terminal_nodes"]["GND1"]["g1"]
+    gnd2_node = conn["terminal_nodes"]["GND2"]["g2"]
+    assert gnd1_node == gnd2_node
+    assert math.isclose(result["node_voltages"][gnd1_node], 0.0, abs_tol=1e-9)
+
+    # V1_1 / R1_1 should have 12.0 V
+    v_top_node = conn["terminal_nodes"]["V1"]["V1_1"]
+    assert math.isclose(result["node_voltages"][v_top_node], 12.0, abs_tol=1e-6)
+
+    # 2. AC Simulation with multiple grounds
+    ac_circuit = dict(circuit_data)
+    ac_circuit["components"] = [
+        {"id": "V1", "designator": "V1", "type": "ac_voltage_source", "parameters": {"amplitude": 5.0, "frequency": 1000.0, "phase_deg": 0.0}, "terminals": _two_terms("V1")},
+        {"id": "R1", "designator": "R1", "type": "resistor", "parameters": {"resistance": 100.0}, "terminals": _two_terms("R1")},
+        {"id": "GND1", "designator": "GND1", "type": "ground", "parameters": {}, "terminals": [{"id": "g1", "name": "gnd", "order": 0}]},
+        {"id": "GND2", "designator": "GND2", "type": "ground", "parameters": {}, "terminals": [{"id": "g2", "name": "gnd", "order": 0}]},
+    ]
+    ac_circuit["analysis"] = {"mode": "ac", "ac_frequency_hz": 1000.0}
+    ac_doc = CircuitDocument.model_validate(ac_circuit)
+    ac_mode, ac_result, _ = run_simulation(ac_doc)
+    assert ac_mode == AnalysisMode.AC
+    assert ac_result["node_voltages"][gnd1_node]["real"] == 0.0
+    assert ac_result["node_voltages"][gnd1_node]["imag"] == 0.0
+
+    # 3. Transient Simulation with multiple grounds
+    tr_circuit = dict(circuit_data)
+    tr_circuit["analysis"] = {"mode": "transient", "t_stop_s": 0.001, "t_step_s": 0.0001}
+    tr_doc = CircuitDocument.model_validate(tr_circuit)
+    tr_mode, tr_result, _ = run_simulation(tr_doc)
+    assert tr_mode == AnalysisMode.TRANSIENT
+    for v in tr_result["node_voltages"][gnd1_node]:
+        assert math.isclose(v, 0.0, abs_tol=1e-9)
+
