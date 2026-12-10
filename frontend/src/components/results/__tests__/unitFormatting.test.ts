@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  calculateComplexImpedance,
   classifyAcPower,
   classifyDcPowerDirection,
   formatEngineering,
   formatPhasorPolar,
   formatPhasorRect,
+  normalizePhaseDeg,
 } from "../unitFormatting";
 
 describe("unitFormatting", () => {
@@ -111,6 +113,64 @@ describe("unitFormatting", () => {
       const res = classifyAcPower(1e-8, 10); // P is negligible compared to Q=10 (|S|=10, epsS=1e-5)
       expect(res.direction).toBe("Purely Reactive");
       expect(res.reactiveState).toBe("Lagging");
+    });
+  });
+
+  describe("normalizePhaseDeg boundary behavior", () => {
+    it("normalizes strictly to the (-180°, 180°] interval", () => {
+      // Exact boundaries
+      expect(normalizePhaseDeg(180)).toBe(180);
+      expect(normalizePhaseDeg(-180)).toBe(180); // Mapped to +180°
+      expect(normalizePhaseDeg(540)).toBe(180); // 540° - 360° = 180°
+      expect(normalizePhaseDeg(-540)).toBe(180); // -540° + 2*360° = 180°
+
+      // Near boundaries
+      expect(normalizePhaseDeg(-179.999)).toBeCloseTo(-179.999, 4);
+      expect(normalizePhaseDeg(179.999)).toBeCloseTo(179.999, 4);
+      expect(normalizePhaseDeg(-180.001)).toBeCloseTo(179.999, 4);
+
+      // Zero and sign handling
+      expect(normalizePhaseDeg(0)).toBe(0);
+      expect(Object.is(normalizePhaseDeg(-0), 0)).toBe(true);
+
+      // Non-finite guards
+      expect(Number.isNaN(normalizePhaseDeg(NaN))).toBe(true);
+      expect(Number.isNaN(normalizePhaseDeg(Infinity))).toBe(true);
+      expect(Number.isNaN(normalizePhaseDeg(-Infinity))).toBe(true);
+    });
+  });
+
+  describe("calculateComplexImpedance", () => {
+    it("reports Open Circuit (N/A) when current is below 1e-12 A threshold", () => {
+      const res = calculateComplexImpedance(10, 0, 0, 0);
+      expect(res.isOpenCircuit).toBe(true);
+      expect(res.rectangularFormatted).toBe("Open Circuit (N/A)");
+      expect(res.polarFormatted).toBe("Open Circuit (N/A)");
+      expect(res.zMag).toBeNull();
+    });
+
+    it("computes Z = V / I accurately for resistive and reactive loads", () => {
+      // V = 10 V @ 0°, I = 0.01 A @ 0° -> Z = 1000 Ω @ 0°
+      const res = calculateComplexImpedance(10, 0, 0.01, 0);
+      expect(res.isOpenCircuit).toBe(false);
+      expect(res.r).toBeCloseTo(1000);
+      expect(res.x).toBeCloseTo(0);
+      expect(res.zMag).toBeCloseTo(1000);
+      expect(res.phaseDeg).toBeCloseTo(0);
+      expect(res.polarFormatted).toContain("1.000 kΩ ∠ 0.0°");
+
+      // V = 10 V @ 90° (0 + j10), I = 1 A @ 0° (1 + j0) -> Z = 0 + j10 Ω (10 Ω @ 90°)
+      const resInductive = calculateComplexImpedance(0, 10, 1, 0);
+      expect(resInductive.r).toBeCloseTo(0);
+      expect(resInductive.x).toBeCloseTo(10);
+      expect(resInductive.zMag).toBeCloseTo(10);
+      expect(resInductive.phaseDeg).toBeCloseTo(90);
+    });
+
+    it("handles non-finite voltage or current inputs safely", () => {
+      const res = calculateComplexImpedance(NaN, 0, 1, 0);
+      expect(res.isOpenCircuit).toBe(true);
+      expect(res.rectangularFormatted).toBe("Open Circuit (N/A)");
     });
   });
 });

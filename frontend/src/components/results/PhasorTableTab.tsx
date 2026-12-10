@@ -3,10 +3,12 @@ import type { CircuitDocument } from "../../types/circuit";
 import type { MeasurementSnapshot, RawACResult } from "../../types/measurements";
 import type { SimulationResponse } from "../../api/types";
 import {
+  calculateComplexImpedance,
   classifyAcPower,
   formatEngineering,
   formatPhasorPolar,
   formatPhasorRect,
+  normalizePhaseDeg,
 } from "./unitFormatting";
 
 export interface PhasorTableTabProps {
@@ -112,7 +114,9 @@ export const PhasorTableTab: React.FC<PhasorTableTabProps> = ({
                   const imag = vMeas.kind === "phasor" ? vMeas.value.imag : 0;
                   const mag = Math.sqrt(real * real + imag * imag);
                   const rms = mag / Math.SQRT2;
-                  const phaseDeg = (Math.atan2(imag, real) * 180) / Math.PI;
+                  const phaseDeg = normalizePhaseDeg(
+                    (Math.atan2(imag, real) * 180) / Math.PI,
+                  );
 
                   return (
                     <tr key={nodeId} className="hover:bg-[var(--bg-main)]/50 transition-colors">
@@ -229,6 +233,97 @@ export const PhasorTableTab: React.FC<PhasorTableTabProps> = ({
               </tbody>
             </table>
           </div>
+        </div>
+      </div>
+
+      {/* Component Phasors & Complex Impedance Table */}
+      <div className="flex flex-col border border-[var(--border-subtle)] rounded bg-[var(--bg-elevated)] overflow-hidden">
+        <div className="px-3 py-2 bg-[var(--bg-main)] border-b border-[var(--border-subtle)] font-semibold text-[11px] text-[var(--text-secondary)] uppercase tracking-wider flex items-center justify-between">
+          <span>Component Branch Phasors & Complex Impedance (Z = V / I)</span>
+          <span className="text-[10px] text-[var(--text-muted)] font-normal">
+            Zero current (|I| &lt; 10⁻¹² A) reports Open Circuit (N/A) • V_RMS = |V| / √2
+          </span>
+        </div>
+        <div className="overflow-x-auto overflow-y-auto max-h-56 font-mono">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-[var(--border-subtle)] text-[10px] text-[var(--text-muted)] bg-[var(--bg-elevated)]">
+                <th className="py-1.5 px-3 font-semibold font-sans">Comp</th>
+                <th className="py-1.5 px-3 font-semibold">|V_peak|</th>
+                <th className="py-1.5 px-3 font-semibold">V_RMS</th>
+                <th className="py-1.5 px-3 font-semibold">V Phasor (Polar)</th>
+                <th className="py-1.5 px-3 font-semibold">V Phasor (Rect)</th>
+                <th className="py-1.5 px-3 font-semibold">|I_peak|</th>
+                <th className="py-1.5 px-3 font-semibold">I_RMS</th>
+                <th className="py-1.5 px-3 font-semibold">I Phasor (Polar)</th>
+                <th className="py-1.5 px-3 font-semibold">I Phasor (Rect)</th>
+                <th className="py-1.5 px-3 font-semibold">Z (Polar)</th>
+                <th className="py-1.5 px-3 font-semibold">Z (Rectangular)</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border-subtle)] text-[11px]">
+              {componentEntries.map(([compId, vMeas]) => {
+                const comp = componentMap.get(compId);
+                const iMeas = snapshot.branchCurrents[compId];
+
+                const vr = vMeas && vMeas.kind === "phasor" ? vMeas.value.real : 0;
+                const vi = vMeas && vMeas.kind === "phasor" ? vMeas.value.imag : 0;
+                const vMag = Math.sqrt(vr * vr + vi * vi);
+                const vRms = vMag / Math.SQRT2;
+                const vPhase = normalizePhaseDeg(
+                  (Math.atan2(vi, vr) * 180) / Math.PI,
+                );
+
+                const ir = iMeas && iMeas.kind === "phasor" ? iMeas.value.real : 0;
+                const ii = iMeas && iMeas.kind === "phasor" ? iMeas.value.imag : 0;
+                const iMag = Math.sqrt(ir * ir + ii * ii);
+                const iRms = iMag / Math.SQRT2;
+                const iPhase = normalizePhaseDeg(
+                  (Math.atan2(ii, ir) * 180) / Math.PI,
+                );
+
+                const zResult = calculateComplexImpedance(vr, vi, ir, ii);
+
+                return (
+                  <tr key={compId} className="hover:bg-[var(--bg-main)]/50 transition-colors">
+                    <td className="py-1.5 px-3 font-sans font-medium text-[var(--text-primary)]">
+                      {comp?.designator ?? compId}
+                    </td>
+                    <td className="py-1.5 px-3 text-[var(--text-primary)]">
+                      {formatEngineering(vMag, "V")}
+                    </td>
+                    <td className="py-1.5 px-3 text-[var(--text-secondary)]">
+                      {formatEngineering(vRms, "V")}
+                    </td>
+                    <td className="py-1.5 px-3 text-[var(--text-primary)] font-semibold">
+                      {formatPhasorPolar(vMag, vPhase, "V")}
+                    </td>
+                    <td className="py-1.5 px-3 text-[var(--text-muted)]">
+                      {formatPhasorRect(vr, vi, "V")}
+                    </td>
+                    <td className="py-1.5 px-3 text-[var(--text-primary)]">
+                      {formatEngineering(iMag, "A")}
+                    </td>
+                    <td className="py-1.5 px-3 text-[var(--text-secondary)]">
+                      {formatEngineering(iRms, "A")}
+                    </td>
+                    <td className="py-1.5 px-3 text-[var(--text-primary)] font-semibold">
+                      {formatPhasorPolar(iMag, iPhase, "A")}
+                    </td>
+                    <td className="py-1.5 px-3 text-[var(--text-muted)]">
+                      {formatPhasorRect(ir, ii, "A")}
+                    </td>
+                    <td className="py-1.5 px-3 text-[var(--text-primary)] font-semibold">
+                      {zResult.polarFormatted}
+                    </td>
+                    <td className="py-1.5 px-3 text-[var(--text-secondary)]">
+                      {zResult.rectangularFormatted}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

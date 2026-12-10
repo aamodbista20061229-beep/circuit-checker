@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import {
   Connection,
   ConnectionMode,
@@ -58,10 +58,26 @@ const edgeTypes = {
   circuitWire: WireEdge,
 };
 
+export type ManipulationSource = "node_drag" | "wire_draft";
+
+export interface ActiveManipulationState {
+  activeSources: ReadonlySet<ManipulationSource>;
+  isManipulating: boolean;
+  reason?: string;
+}
+
+export interface CircuitCanvasHandle {
+  handleEscape: () => boolean;
+  closeContextMenu: (options?: { restoreFocus?: boolean }) => void;
+  focusCanvas: () => void;
+}
+
 interface CircuitCanvasProps {
   circuit: CircuitDocument;
   routingMap?: Map<string, OrthogonalRoutingResult>;
   unroutableConnectionIds?: ReadonlySet<string>;
+  onActiveManipulationChange?: (state: ActiveManipulationState) => void;
+  onContextMenuChange?: (isOpen: boolean) => void;
   selectedCatalogItem: ComponentCatalogItem | null;
   selectedComponentId: string | null;
   selectedJunctionId?: string | null;
@@ -128,6 +144,7 @@ interface CircuitCanvasProps {
   canRedo: boolean;
   onUndo: () => void;
   onRedo: () => void;
+  smartAssistanceEnabled?: boolean;
 }
 
 const CanvasControlsHUD: React.FC<{
@@ -255,10 +272,12 @@ const CanvasControlsHUD: React.FC<{
   );
 };
 
-export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
+export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>(({
   circuit,
   routingMap,
   unroutableConnectionIds,
+  onActiveManipulationChange,
+  onContextMenuChange,
   selectedCatalogItem,
   selectedComponentId,
   selectedJunctionId,
@@ -302,7 +321,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   canRedo,
   onUndo,
   onRedo,
-}) => {
+  smartAssistanceEnabled = true,
+}, ref) => {
   const { screenToFlowPosition, getViewport, fitView, setNodes, setEdges } = useReactFlow();
   const [showGrid, setShowGrid] = useState(true);
   const canvasRef = useRef<HTMLElement | null>(null);
@@ -317,16 +337,191 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
   const [dragPreview, setDragPreview] = useState<{ type: ComponentType; position: Position } | null>(null);
   const [placementPointerPos, setPlacementPointerPos] = useState<Position | null>(null);
+  const [warningToast, setWarningToast] = useState<string | null>(null);
 
   const [livePositions, setLivePositions] = useState<Record<string, Position>>({});
   const pendingPositionsRef = useRef<Map<string, Position>>(new Map());
+
+  const activeSourcesRef = useRef<Set<ManipulationSource>>(new Set());
+  const activeDragPointerIdRef = useRef<number | null>(null);
+  const onActiveManipulationChangeRef = useRef(onActiveManipulationChange);
+
+  // Synchronous active drag tracking and cancellation latch
+  const activeDraggedNodeIdsRef = useRef<Set<string>>(new Set());
+  const cancelledDragNodeIdsRef = useRef<Set<string>>(new Set());
+  const contextMenuAnchorRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    onActiveManipulationChangeRef.current = onActiveManipulationChange;
+  }, [onActiveManipulationChange]);
+
+  const updateManipulationRegistry = useCallback(
+    (action: "add" | "remove" | "clear", source?: ManipulationSource) => {
+      if (action === "add" && source) {
+        activeSourcesRef.current.add(source);
+      } else if (action === "remove" && source) {
+        activeSourcesRef.current.delete(source);
+      } else if (action === "clear") {
+        activeSourcesRef.current.clear();
+      }
+
+      const current = new Set(activeSourcesRef.current);
+      const isManipulating = current.size > 0;
+      let reason: string | undefined;
+      if (current.has("node_drag")) {
+        reason = "Finish moving the selected element before simulating.";
+      } else if (current.has("wire_draft")) {
+        reason = "Finish drawing the wire before simulating.";
+      }
+
+      onActiveManipulationChangeRef.current?.({
+        activeSources: current,
+        isManipulating,
+        reason,
+      });
+    },
+    [],
+  );
+
+  const updateWireDraft = useCallback(
+    (
+      draftOrFn:
+        | {
+            source: EndpointRef;
+            startPoint: Position;
+            waypoints: Position[];
+          }
+        | null
+        | ((
+            prev: {
+              source: EndpointRef;
+              startPoint: Position;
+              waypoints: Position[];
+            } | null,
+          ) => {
+            source: EndpointRef;
+            startPoint: Position;
+            waypoints: Position[];
+          } | null),
+    ) => {
+      if (typeof draftOrFn !== "function") {
+        if (draftOrFn !== null) {
+          updateManipulationRegistry("add", "wire_draft");
+        } else {
+          updateManipulationRegistry("remove", "wire_draft");
+        }
+      }
+      setWireDraft(draftOrFn);
+    },
+    [updateManipulationRegistry],
+  );
+
+  // Cancellation and recovery: pointercancel, window blur, and unmount
+  useEffect(() => {
+    const handlePointerCancel = (e: PointerEvent) => {
+      if (activeSourcesRef.current.has("node_drag")) {
+        if (activeDragPointerIdRef.current === null || activeDragPointerIdRef.current === e.pointerId) {
+          // Do not clear cancelledDragNodeIdsRef prematurely if React Flow can still fire onNodeDragStop
+          for (const id of activeDraggedNodeIdsRef.current) {
+            cancelledDragNodeIdsRef.current.add(id);
+          }
+          activeDraggedNodeIdsRef.current.clear();
+          setLivePositions({});
+          pendingPositionsRef.current.clear();
+          activeDragPointerIdRef.current = null;
+          updateManipulationRegistry("remove", "node_drag");
+        }
+      }
+    };
+
+    const handleWindowBlur = () => {
+      if (activeSourcesRef.current.has("node_drag")) {
+        for (const id of activeDraggedNodeIdsRef.current) {
+          cancelledDragNodeIdsRef.current.add(id);
+        }
+        activeDraggedNodeIdsRef.current.clear();
+        setLivePositions({});
+        pendingPositionsRef.current.clear();
+        activeDragPointerIdRef.current = null;
+        updateManipulationRegistry("remove", "node_drag");
+      }
+    };
+
+    window.addEventListener("pointercancel", handlePointerCancel);
+    window.addEventListener("blur", handleWindowBlur);
+
+    return () => {
+      window.removeEventListener("pointercancel", handlePointerCancel);
+      window.removeEventListener("blur", handleWindowBlur);
+    };
+  }, [updateManipulationRegistry]);
+
+  // Clean up any remaining manipulation state when unmounting
+  useEffect(() => {
+    return () => {
+      cancelledDragNodeIdsRef.current.clear();
+      activeDraggedNodeIdsRef.current.clear();
+      pendingPositionsRef.current.clear();
+      if (activeSourcesRef.current.size > 0) {
+        activeSourcesRef.current.clear();
+        onActiveManipulationChangeRef.current?.({
+          activeSources: new Set(),
+          isManipulating: false,
+          reason: undefined,
+        });
+      }
+    };
+  }, []);
 
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
     items: ContextMenuItem[];
   } | null>(null);
-  const [warningToast, setWarningToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    onContextMenuChange?.(contextMenu !== null);
+  }, [contextMenu, onContextMenuChange]);
+  // Fresh Refs for CircuitCanvasHandle to prevent stale closures
+  const activePlacementItemRef = useRef(activePlacementItem);
+  activePlacementItemRef.current = activePlacementItem;
+
+  const wireDraftRef = useRef(wireDraft);
+  wireDraftRef.current = wireDraft;
+
+  const activeToolRef = useRef(activeTool);
+  activeToolRef.current = activeTool;
+
+  const contextMenuRef = useRef(contextMenu);
+  contextMenuRef.current = contextMenu;
+
+  const onClearPlacementModeRef = useRef(onClearPlacementMode);
+  onClearPlacementModeRef.current = onClearPlacementMode;
+
+  const onSelectNodesRef = useRef(onSelectNodes);
+  onSelectNodesRef.current = onSelectNodes;
+
+  const onSelectEdgesRef = useRef(onSelectEdges);
+  onSelectEdgesRef.current = onSelectEdges;
+
+  const onSelectNodeRef = useRef(onSelectNode);
+  onSelectNodeRef.current = onSelectNode;
+
+  const onSelectEdgeRef = useRef(onSelectEdge);
+  onSelectEdgeRef.current = onSelectEdge;
+
+  // Abort active node drag helper
+  const abortActiveNodeDrag = useCallback(() => {
+    setDragPreview(null);
+    for (const id of activeDraggedNodeIdsRef.current) {
+      cancelledDragNodeIdsRef.current.add(id);
+    }
+    activeDraggedNodeIdsRef.current.clear();
+    setLivePositions({});
+    pendingPositionsRef.current.clear();
+    activeDragPointerIdRef.current = null;
+    updateManipulationRegistry("remove", "node_drag");
+  }, [updateManipulationRegistry]);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showWarning = useCallback((msg: string) => {
@@ -355,6 +550,88 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     if (selectedConnectionId) return new Set([selectedConnectionId]);
     return new Set<string>();
   }, [selectedEdgeIds, selectedConnectionId]);
+
+  const effectiveSelectionsRef = useRef({
+    effectiveNodeSelection,
+    effectiveEdgeSelection,
+    selectedComponentId,
+    selectedJunctionId,
+    selectedConnectionId,
+  });
+  effectiveSelectionsRef.current = {
+    effectiveNodeSelection,
+    effectiveEdgeSelection,
+    selectedComponentId,
+    selectedJunctionId,
+    selectedConnectionId,
+  };
+
+  // Imperative handle implementation
+  useImperativeHandle(ref, () => ({
+    closeContextMenu: ({ restoreFocus = true }: { restoreFocus?: boolean } = {}) => {
+      if (!contextMenuRef.current) return;
+      const anchor = contextMenuAnchorRef.current;
+      setContextMenu(null);
+      if (restoreFocus) {
+        requestAnimationFrame(() => {
+          if (anchor && anchor.isConnected && typeof anchor.focus === "function") {
+            if (!anchor.hasAttribute("tabindex") && anchor.tagName !== "BUTTON" && anchor.tagName !== "INPUT") {
+              anchor.setAttribute("tabindex", "-1");
+            }
+            anchor.focus();
+          } else {
+            canvasRef.current?.focus();
+          }
+        });
+      }
+    },
+    focusCanvas: () => {
+      canvasRef.current?.focus();
+    },
+    handleEscape: (): boolean => {
+      // 1. Node Drag Cancellation
+      if (activeSourcesRef.current.has("node_drag")) {
+        abortActiveNodeDrag();
+        return true;
+      }
+
+      // 2. Component Placement Cancellation
+      if (activePlacementItemRef.current) {
+        onClearPlacementModeRef.current?.();
+        return true;
+      }
+
+      // 3. Wire Draft Cancellation
+      if (wireDraftRef.current) {
+        updateWireDraft(null);
+        return true;
+      }
+
+      // 4. Return Active Tool to Select
+      if (activeToolRef.current === "WIRE") {
+        setActiveTool("SELECT");
+        return true;
+      }
+
+      // 5. Canvas Selection Clearing
+      const sel = effectiveSelectionsRef.current;
+      if (
+        sel.effectiveNodeSelection.size > 0 ||
+        sel.effectiveEdgeSelection.size > 0 ||
+        sel.selectedComponentId ||
+        sel.selectedJunctionId ||
+        sel.selectedConnectionId
+      ) {
+        onSelectNodesRef.current?.(new Set());
+        onSelectEdgesRef.current?.(new Set());
+        onSelectNodeRef.current?.(null);
+        onSelectEdgeRef.current?.(null);
+        return true;
+      }
+
+      return false;
+    },
+  }), [abortActiveNodeDrag, updateWireDraft]);
 
   const effectiveCircuit = useMemo<CircuitDocument>(() => {
     if (Object.keys(livePositions).length === 0) return circuit;
@@ -588,12 +865,28 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
   const handleNodesChange: OnNodesChange = useCallback(
     (changes) => {
+      const changesList = Array.isArray(changes) ? changes : (changes ? [changes] : []);
+
+      // Filter out position changes for latched/cancelled nodes
+      const nonCancelledChanges = changesList.filter((ch) => {
+        if (ch.type === "position" && cancelledDragNodeIdsRef.current.has(ch.id)) {
+          return false;
+        }
+        return true;
+      });
+
+      const hasPositionChange = nonCancelledChanges.some((ch) => ch.type === "position" && ch.position);
+      if (hasPositionChange && !activeSourcesRef.current.has("node_drag")) {
+        updateManipulationRegistry("add", "node_drag");
+      }
+
       setLivePositions((prev) => {
         let next: Record<string, Position> | null = null;
-        for (const ch of changes) {
+        for (const ch of nonCancelledChanges) {
           if (ch.type === "position" && ch.position) {
             if (!next) next = { ...prev };
             next[ch.id] = ch.position;
+            activeDraggedNodeIdsRef.current.add(ch.id);
           }
         }
         return next ?? prev;
@@ -602,7 +895,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       if (onSelectNodes) {
         let hasSelectChange = false;
         const nextSelected = new Set(effectiveNodeSelection);
-        for (const ch of changes) {
+        for (const ch of changesList) {
           if (ch.type === "select") {
             hasSelectChange = true;
             if (ch.selected) {
@@ -617,15 +910,16 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         }
       }
     },
-    [onSelectNodes, effectiveNodeSelection],
+    [onSelectNodes, effectiveNodeSelection, updateManipulationRegistry],
   );
 
   const handleEdgesChange: OnEdgesChange = useCallback(
     (changes) => {
+      const changesList = Array.isArray(changes) ? changes : (changes ? [changes] : []);
       if (onSelectEdges) {
         let hasSelectChange = false;
         const nextSelected = new Set(effectiveEdgeSelection);
-        for (const ch of changes) {
+        for (const ch of changesList) {
           if (ch.type === "select") {
             hasSelectChange = true;
             if (ch.selected) {
@@ -645,6 +939,28 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
   const handleNodeDragStop = useCallback(
     (_: unknown, node: Node) => {
+      activeDragPointerIdRef.current = null;
+
+      // Check if this node was cancelled via Escape, pointerCancel, or blur
+      if (cancelledDragNodeIdsRef.current.has(node.id)) {
+        cancelledDragNodeIdsRef.current.delete(node.id);
+        if (cancelledDragNodeIdsRef.current.size === 0) {
+          activeDraggedNodeIdsRef.current.clear();
+        }
+        updateManipulationRegistry("remove", "node_drag");
+        setLivePositions((prev) => {
+          if (!(node.id in prev)) return prev;
+          const next = { ...prev };
+          delete next[node.id];
+          return next;
+        });
+        pendingPositionsRef.current.delete(node.id);
+        // Safely discard: do NOT commit position to circuit document
+        return;
+      }
+
+      activeDraggedNodeIdsRef.current.delete(node.id);
+      updateManipulationRegistry("remove", "node_drag");
       setLivePositions((prev) => {
         if (!(node.id in prev)) return prev;
         const next = { ...prev };
@@ -669,7 +985,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         onMoveComponent(node.id, pos);
       }
     },
-    [junctionIds, circuit.components, onMoveJunction, onMoveComponent],
+    [junctionIds, circuit.components, onMoveJunction, onMoveComponent, updateManipulationRegistry],
   );
 
   useEffect(() => {
@@ -685,34 +1001,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         return;
       }
       // A context menu owns the keyboard while open (arrow navigation,
-      // Escape, action activation) so canvas shortcuts must not fire.
+      // action activation) so canvas shortcuts must not fire.
       if (contextMenu) return;
-
-      if (e.key === "Escape") {
-        setDragPreview(null);
-        if (wireDraft) {
-          e.preventDefault();
-          setWireDraft(null);
-          return;
-        }
-        if (activeTool === "WIRE") {
-          e.preventDefault();
-          setActiveTool("SELECT");
-          return;
-        }
-        if (activePlacementItem && onClearPlacementMode) {
-          e.preventDefault();
-          onClearPlacementMode();
-          return;
-        }
-        if (onSelectNodes && onSelectEdges) {
-          onSelectNodes(new Set());
-          onSelectEdges(new Set());
-        }
-        onSelectNode(null);
-        onSelectEdge(null);
-        return;
-      }
 
       // Tool switches: L = Wire Mode, V = Select Mode
       if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
@@ -723,14 +1013,14 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             onClearPlacementMode();
           }
           setActiveTool("WIRE");
-          setWireDraft(null);
+          updateWireDraft(null);
           setActiveSnapTarget(null);
           return;
         }
         if (k === "v") {
           e.preventDefault();
           setActiveTool("SELECT");
-          setWireDraft(null);
+          updateWireDraft(null);
           return;
         }
         if (k === "w" || k === "h") {
@@ -939,6 +1229,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     activeTool,
     setNodes,
     setEdges,
+    updateWireDraft,
+    updateManipulationRegistry,
   ]);
 
   const isEmpty = circuit.components.length === 0 && circuit.junctions.length === 0;
@@ -965,6 +1257,19 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         onNodesChange={handleNodesChange}
         onEdgesChange={handleEdgesChange}
         onConnect={handleConnect}
+        onNodeDragStart={(e, node, nodes) => {
+          cancelledDragNodeIdsRef.current.clear();
+          activeDraggedNodeIdsRef.current.clear();
+          if (nodes && nodes.length > 0) {
+            for (const n of nodes) activeDraggedNodeIdsRef.current.add(n.id);
+          } else if (node?.id) {
+            activeDraggedNodeIdsRef.current.add(node.id);
+          }
+          if (e && "pointerId" in e && typeof (e as unknown as { pointerId: unknown }).pointerId === "number") {
+            activeDragPointerIdRef.current = (e as unknown as { pointerId: number }).pointerId;
+          }
+          updateManipulationRegistry("add", "node_drag");
+        }}
         onNodeDragStop={handleNodeDragStop}
         onNodeClick={(e, node) => {
           if (e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -978,7 +1283,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   : { kind: "junction", junction_id: snap.target.junctionId };
 
               if (!wireDraft) {
-                setWireDraft({
+                updateWireDraft({
                   source: clickedEndpoint,
                   startPoint: snap.point,
                   waypoints: [],
@@ -992,7 +1297,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 const legWaypoints = calculateOrthogonalRoute(prevPt, snap.point);
                 const fullWaypoints = simplifyWaypoints([...wireDraft.waypoints, ...legWaypoints]);
                 onConnectEndpoints(wireDraft.source, clickedEndpoint, undefined, fullWaypoints);
-                setWireDraft(null);
+                updateWireDraft(null);
                 return;
               }
             }
@@ -1023,7 +1328,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 // Click on wire segment to start wiring: split wire at snap.point and use junction as start
                 const newJId = onAddJunction ? onAddJunction(snap.point) : `junc_${Date.now()}`;
                 onInsertJunctionOnWire(segTarget.connectionId, snap.point);
-                setWireDraft({
+                updateWireDraft({
                   source: { kind: "junction", junction_id: newJId },
                   startPoint: snap.point,
                   waypoints: [],
@@ -1043,7 +1348,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   onInsertJunctionOnWire(segTarget.connectionId, snap.point);
                   onConnectEndpoints(wireDraft.source, { kind: "junction", junction_id: newJId }, undefined, fullWaypoints);
                 }
-                setWireDraft(null);
+                updateWireDraft(null);
                 return;
               }
             }
@@ -1073,13 +1378,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
             if (!wireDraft) {
               if (snap.target.kind === "terminal") {
-                setWireDraft({
+                updateWireDraft({
                   source: { kind: "terminal", component_id: snap.target.componentId, terminal_id: snap.target.terminalId },
                   startPoint: snap.point,
                   waypoints: [],
                 });
               } else if (snap.target.kind === "junction") {
-                setWireDraft({
+                updateWireDraft({
                   source: { kind: "junction", junction_id: snap.target.junctionId },
                   startPoint: snap.point,
                   waypoints: [],
@@ -1088,7 +1393,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 const segTarget = snap.target;
                 const newJId = onAddJunction ? onAddJunction(snap.point) : `junc_${Date.now()}`;
                 onInsertJunctionOnWire(segTarget.connectionId, snap.point);
-                setWireDraft({
+                updateWireDraft({
                   source: { kind: "junction", junction_id: newJId },
                   startPoint: snap.point,
                   waypoints: [],
@@ -1096,7 +1401,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               } else {
                 // Click on empty grid in Wire Mode: start draft from a new junction at this grid point
                 const newJId = onAddJunction ? onAddJunction(snap.point) : `junc_${Date.now().toString(36)}`;
-                setWireDraft({
+                updateWireDraft({
                   source: { kind: "junction", junction_id: newJId },
                   startPoint: snap.point,
                   waypoints: [],
@@ -1116,7 +1421,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 const legWaypoints = calculateOrthogonalRoute(prevPt, snap.point);
                 const fullWaypoints = simplifyWaypoints([...wireDraft.waypoints, ...legWaypoints]);
                 onConnectEndpoints(wireDraft.source, targetRef, undefined, fullWaypoints);
-                setWireDraft(null);
+                updateWireDraft(null);
                 return;
               } else if (snap.target.kind === "segment") {
                 const segTarget = snap.target;
@@ -1132,7 +1437,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   onInsertJunctionOnWire(segTarget.connectionId, snap.point);
                   onConnectEndpoints(wireDraft.source, { kind: "junction", junction_id: newJId }, undefined, fullWaypoints);
                 }
-                setWireDraft(null);
+                updateWireDraft(null);
                 return;
               } else {
                 // Click on empty grid: add intermediate waypoint
@@ -1145,7 +1450,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   ...legWaypoints,
                   snap.point,
                 ]);
-                setWireDraft({
+                updateWireDraft({
                   ...wireDraft,
                   waypoints: nextWaypoints,
                 });
@@ -1202,6 +1507,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         }}
         onNodeContextMenu={(e, node) => {
           e.preventDefault();
+          const targetEl = (e.target as HTMLElement | null)?.closest?.(".react-flow__node") as HTMLElement | null;
+          contextMenuAnchorRef.current = targetEl ?? (e.target as HTMLElement | null);
           onSelectNode(node.id);
           onSelectEdge(null);
           const items = junctionIds.has(node.id)
@@ -1218,6 +1525,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         }}
         onEdgeContextMenu={(e, edge) => {
           e.preventDefault();
+          const targetEl = (e.target as HTMLElement | null)?.closest?.(".react-flow__edge") as HTMLElement | null;
+          contextMenuAnchorRef.current = targetEl ?? (e.target as HTMLElement | null);
           onSelectEdge(edge.id);
           onSelectNode(null);
           // Resolve the actual wire point from the click (not the pointer's
@@ -1231,6 +1540,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         }}
         onPaneContextMenu={(e) => {
           e.preventDefault();
+          contextMenuAnchorRef.current = canvasRef.current;
           if (activePlacementItem && onClearPlacementMode) {
             onClearPlacementMode();
           }
@@ -1292,7 +1602,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         )}
 
         {/* Live Snap Target Indicator */}
-        {activeSnapTarget && (activeTool === "WIRE" || activePlacementItem) && (
+        {smartAssistanceEnabled && activeSnapTarget && (activeTool === "WIRE" || activePlacementItem) && (
           <ViewportPortal>
             <div
               data-testid="snap-indicator"
@@ -1306,6 +1616,36 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 backgroundColor: "rgba(59, 130, 246, 0.35)",
               }}
             />
+          </ViewportPortal>
+        )}
+
+        {/* Smart Assistance Alignment Guides */}
+        {smartAssistanceEnabled && (activePlacementItem || activeDraggedNodeIdsRef.current.size > 0) && activeCursorPos && (
+          <ViewportPortal>
+            <svg
+              data-testid="smart-alignment-guides"
+              className="absolute inset-0 pointer-events-none overflow-visible w-full h-full"
+              style={{ zIndex: 11 }}
+            >
+              <line
+                x1={activeCursorPos.x - 4000}
+                y1={activeCursorPos.y}
+                x2={activeCursorPos.x + 4000}
+                y2={activeCursorPos.y}
+                stroke="var(--accent-primary, #3b82f6)"
+                strokeDasharray="4 4"
+                opacity={0.35}
+              />
+              <line
+                x1={activeCursorPos.x}
+                y1={activeCursorPos.y - 4000}
+                x2={activeCursorPos.x}
+                y2={activeCursorPos.y + 4000}
+                stroke="var(--accent-primary, #3b82f6)"
+                strokeDasharray="4 4"
+                opacity={0.35}
+              />
+            </svg>
           </ViewportPortal>
         )}
 
@@ -1403,14 +1743,19 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               const h = 40;
               return (
                 <div
-                  className="pointer-events-none flex items-center justify-center opacity-55"
+                  data-testid="canvas-drag-preview"
+                  className="pointer-events-none flex items-center justify-center"
                   style={{
                     position: "absolute",
-                    transform: `translate(${dragPreview.position.x - w / 2}px, ${dragPreview.position.y - h / 2}px)`,
+                    transform: `translate(${dragPreview.position.x - w / 2}px, ${dragPreview.position.y - h / 2}px) scale(1.03)`,
                     width: w,
                     height: h,
-                    outline: "1.5px dashed var(--accent-primary)",
+                    outline: "1.5px solid var(--accent-primary)",
                     borderRadius: 6,
+                    backgroundColor: "var(--bg-elevated)",
+                    boxShadow: "var(--shadow-drag, 0 14px 28px -4px rgba(0, 0, 0, 0.55), 0 0 16px rgba(0, 194, 178, 0.35))",
+                    opacity: 0.88,
+                    zIndex: 50,
                   }}
                 >
                   <SchematicSymbol type={dragPreview.type} className="w-full h-full" />
@@ -1537,7 +1882,20 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
           x={contextMenu.x}
           y={contextMenu.y}
           items={contextMenu.items}
-          onClose={closeContextMenu}
+          onClose={(restoreFocus?: boolean) => {
+            const anchor = contextMenuAnchorRef.current;
+            setContextMenu(null);
+            if (restoreFocus) {
+              requestAnimationFrame(() => {
+                if (anchor && anchor.isConnected && typeof anchor.focus === "function") {
+                  anchor.focus();
+                } else {
+                  canvasRef.current?.focus();
+                }
+              });
+            }
+          }}
+          anchorElement={contextMenuAnchorRef.current}
         />
       )}
       {warningToast && (
@@ -1571,4 +1929,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       )}
     </main>
   );
-};
+});
+
+CircuitCanvas.displayName = "CircuitCanvas";

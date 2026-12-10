@@ -1,6 +1,7 @@
 import type { Edge, Node } from "@xyflow/react";
 import { computeLabelSide, type LabelBox, type Segment } from "./labelPlacement";
 import type {
+  AnalysisConfig,
   BackendAnalysisMode,
   BackendComponentType,
   CircuitComponent,
@@ -90,7 +91,8 @@ export function toBackendType(t: ComponentType): BackendComponentType {
 export function toBackendAnalysisMode(mode: AnalysisMode): BackendAnalysisMode {
   if (mode === "DC") return "dc";
   if (mode === "AC") return "ac";
-  return "transient";
+  if (mode === "Transient") return "transient";
+  return "dc";
 }
 
 export function createEmptyCircuitDocument(name = "Untitled Circuit"): CircuitDocument {
@@ -139,12 +141,24 @@ export function nextUniqueDesignator(
   return `${prefix}${idx}`;
 }
 
+/**
+ * Evaluates whether two AC frequencies are effectively equal according to the unified relative/absolute tolerance policy:
+ * abs(f1 - f2) <= max(1e-6, 1e-6 * max(abs(f1), abs(f2)))
+ */
+export function areFrequenciesEqual(f1: number, f2: number): boolean {
+  if (!Number.isFinite(f1) || !Number.isFinite(f2)) return false;
+  const diff = Math.abs(f1 - f2);
+  const tol = Math.max(1e-6, 1e-6 * Math.max(Math.abs(f1), Math.abs(f2)));
+  return diff <= tol;
+}
+
 export function createDefaultComponent(
   catalogType: ComponentType,
   position: Position,
   existing: CircuitComponent[],
   idOverride?: string,
   rotation = 0,
+  analysisContext?: AnalysisConfig | null,
 ): CircuitComponent {
   const bType = CATALOG_TO_BACKEND[catalogType];
   const designator = nextUniqueDesignator(bType, existing);
@@ -167,6 +181,15 @@ export function createDefaultComponent(
     { id: `${id}_2`, name: bType.includes("voltage") ? "neg" : "2", order: 1 },
   ];
 
+  const initialAcFreq =
+    analysisContext &&
+    analysisContext.mode === "ac" &&
+    typeof analysisContext.ac_frequency_hz === "number" &&
+    Number.isFinite(analysisContext.ac_frequency_hz) &&
+    analysisContext.ac_frequency_hz > 0
+      ? analysisContext.ac_frequency_hz
+      : 1000;
+
   switch (bType) {
     case "resistor":
       return { id, designator, type: "resistor", parameters: { resistance: 1000 }, terminals: twoTerms, visual };
@@ -177,11 +200,11 @@ export function createDefaultComponent(
     case "dc_voltage_source":
       return { id, designator, type: "dc_voltage_source", parameters: { voltage: 5 }, terminals: twoTerms, visual };
     case "ac_voltage_source":
-      return { id, designator, type: "ac_voltage_source", parameters: { amplitude: 5, frequency: 60, phase_deg: 0, dc_offset: 0 }, terminals: twoTerms, visual };
+      return { id, designator, type: "ac_voltage_source", parameters: { amplitude: 5, frequency: initialAcFreq, phase_deg: 0, dc_offset: 0 }, terminals: twoTerms, visual };
     case "dc_current_source":
       return { id, designator, type: "dc_current_source", parameters: { current: 0.01 }, terminals: twoTerms, visual };
     case "ac_current_source":
-      return { id, designator, type: "ac_current_source", parameters: { amplitude: 0.01, frequency: 60, phase_deg: 0, dc_offset: 0 }, terminals: twoTerms, visual };
+      return { id, designator, type: "ac_current_source", parameters: { amplitude: 0.01, frequency: initialAcFreq, phase_deg: 0, dc_offset: 0 }, terminals: twoTerms, visual };
   }
 }
 
@@ -225,7 +248,7 @@ export function applyDisplayParamsToComponent(
   const mult = UNIT_MULTIPLIER[display.unit] ?? 1;
   const siVal = display.value * mult;
   const freqMult = UNIT_MULTIPLIER[display.secondaryUnit ?? "Hz"] ?? 1;
-  const siFreq = (display.secondaryValue ?? 60) * freqMult;
+  const siFreq = (display.secondaryValue ?? 1000) * freqMult;
 
   switch (comp.type) {
     case "resistor":

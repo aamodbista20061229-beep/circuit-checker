@@ -126,6 +126,7 @@ function createMockSimulation(
     errorMessage: null,
     executionDurationMs: null,
     lastRunTimestamp: null,
+    configuredEngine: "mna",
     runSimulation: vi.fn().mockResolvedValue(null),
     cancelSimulation: vi.fn(),
     clearError: vi.fn(),
@@ -217,7 +218,7 @@ describe("ResultsDock", () => {
     // Click Overview tab
     fireEvent.click(screen.getByTestId("tab-overview"));
     expect(screen.getByTestId("results-overview-tab")).toBeDefined();
-    expect(screen.getByText(/Solver Engine/i)).toBeDefined();
+    expect(screen.getByText(/Solver & Verification/i)).toBeDefined();
 
     // Click Diagnostics tab
     fireEvent.click(screen.getByTestId("tab-diagnostics"));
@@ -288,7 +289,7 @@ describe("ResultsDock", () => {
     expect(rerunMock).toHaveBeenCalledTimes(1);
   });
 
-  it("opens Diagnostics tab on simulation error with no previous results", () => {
+  it("does not auto-expand dock on simulation error and displays error in collapsed header", () => {
     const error = new SimulationApiError({
       message: "Matrix singular: missing ground reference",
       code: "SINGULAR_CIRCUIT",
@@ -305,8 +306,14 @@ describe("ResultsDock", () => {
 
     render(<ResultsDock simulation={simulation} circuit={mockCircuit} />);
 
-    // Should auto-expand
+    // Should remain collapsed at 38px
+    expect(screen.getByTestId("results-dock").style.height).toBe("38px");
+    expect(screen.getByText("Simulation Error")).toBeDefined();
+
+    // User can manually expand to inspect diagnostics
+    fireEvent.click(screen.getByTestId("results-dock-toggle"));
     expect(screen.getByTestId("results-dock").style.height).toBe("300px");
+    fireEvent.click(screen.getByTestId("tab-diagnostics"));
     expect(screen.getByTestId("diagnostics-tab")).toBeDefined();
     expect(screen.getByText(/Matrix singular: missing ground reference/i)).toBeDefined();
     expect(screen.getByText(/Add a ground \(GND\) component/i)).toBeDefined();
@@ -389,6 +396,7 @@ describe("ResultsDock", () => {
     expect(screen.getByText("1.000 kHz")).toBeDefined();
     expect(screen.getByText("6.283 krad/s")).toBeDefined();
     expect(screen.getByText("Node Phasors")).toBeDefined();
+    expect(screen.getByText(/Component Branch Phasors & Complex Impedance/i)).toBeDefined();
     expect(screen.getByText("Component Complex Power & PF")).toBeDefined();
   });
 
@@ -426,8 +434,9 @@ describe("ResultsDock", () => {
     render(<ResultsDock simulation={simulation} circuit={mockCircuit} />);
 
     expect(screen.getByTestId("waveform-plot")).toBeDefined();
-    expect(screen.getByText("V(n1)")).toBeDefined();
-    expect(screen.getByText("I(R1)")).toBeDefined();
+    expect(screen.getByTestId("waveform-metrics-strip")).toBeDefined();
+    expect(screen.getAllByText("V(n1)").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("I(R1)").length).toBeGreaterThanOrEqual(1);
   });
 
   it("displays ngspice verification comparison in Diagnostics tab when verification data is present", () => {

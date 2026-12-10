@@ -35,8 +35,8 @@ describe("WaveformPlot", () => {
     expect(screen.getByTestId("waveform-plot")).toBeDefined();
 
     // Check trace buttons
-    expect(screen.getByText("V(n1)")).toBeDefined();
-    expect(screen.getByText("I(R1)")).toBeDefined();
+    expect(screen.getAllByText("V(n1)").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("I(R1)").length).toBeGreaterThanOrEqual(1);
 
     // Check SVG element
     const svg = screen.getByLabelText("Transient Simulation Waveform Plot");

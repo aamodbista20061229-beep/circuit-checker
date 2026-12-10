@@ -165,4 +165,3 @@ export const WireEdge: React.FC<EdgeProps> = ({
     </>
   );
 };
-

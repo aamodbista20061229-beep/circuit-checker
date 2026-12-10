@@ -21,7 +21,7 @@ function getHandleSide(offset: Point): HandleSide {
   return "bottom";
 }
 
-export const ComponentNode: React.FC<NodeProps> = ({ id, data, selected }) => {
+export const ComponentNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => {
   const { component, labelSide = "bottom" } = data as {
     component: CircuitComponent;
     labelSide?: "top" | "bottom" | "left" | "right";
@@ -37,17 +37,38 @@ export const ComponentNode: React.FC<NodeProps> = ({ id, data, selected }) => {
     updateNodeInternals(id);
   }, [id, rotation, width, height, updateNodeInternals]);
 
+  const isDragging = Boolean(dragging);
+
   return (
     <div
       className="relative select-none"
+      data-testid={`component-node-${component.id}`}
+      data-dragging={isDragging ? "true" : "false"}
       style={{
         width,
         height,
-        outline: selected ? "1px solid var(--accent-primary)" : "none",
+        cursor: isDragging ? "grabbing" : "grab",
+        outline: isDragging
+          ? "1.5px solid var(--accent-primary)"
+          : selected
+            ? "1px solid var(--accent-primary)"
+            : "none",
         outlineOffset: 2,
         borderRadius: 6,
-        backgroundColor: selected ? "var(--accent-muted)" : "transparent",
-        boxShadow: selected ? "0 0 8px rgba(0, 194, 178, 0.12)" : "none",
+        backgroundColor: isDragging
+          ? "var(--bg-elevated)"
+          : selected
+            ? "var(--accent-muted)"
+            : "transparent",
+        boxShadow: isDragging
+          ? "var(--shadow-drag, 0 14px 28px -4px rgba(0, 0, 0, 0.55), 0 0 16px rgba(0, 194, 178, 0.35))"
+          : selected
+            ? "0 0 8px rgba(0, 194, 178, 0.12)"
+            : "none",
+        transform: isDragging ? "scale(1.03)" : "scale(1)",
+        transformOrigin: "center center",
+        transition: "transform 120ms cubic-bezier(0.2, 0, 0, 1), box-shadow 120ms cubic-bezier(0.2, 0, 0, 1), background-color 120ms cubic-bezier(0.2, 0, 0, 1)",
+        zIndex: isDragging ? 50 : undefined,
       }}
     >
       {/*

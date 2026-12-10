@@ -15,7 +15,8 @@ interface ContextMenuProps {
   x: number;
   y: number;
   items: ContextMenuItem[];
-  onClose: () => void;
+  onClose: (restoreFocus?: boolean) => void;
+  anchorElement?: HTMLElement | null;
 }
 
 export interface ComponentMenuActions {
@@ -146,6 +147,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   y,
   items,
   onClose,
+  anchorElement,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -172,10 +174,14 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     setMeasured(true);
   }, [x, y]);
 
-  // Capture the opener and move focus to the first available action.
+  // Capture the opener (prefer explicit anchorElement if provided, else document.activeElement) and move focus to first action.
   useEffect(() => {
     previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      anchorElement && anchorElement.isConnected
+        ? anchorElement
+        : document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
 
     const enabled = getEnabledIndices(items);
     if (enabled.length > 0) {
@@ -187,7 +193,9 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     return () => {
       if (restoreFocusRef.current) {
         const target = previousFocusRef.current;
-        if (target?.isConnected) target.focus();
+        if (target?.isConnected && typeof target.focus === "function") {
+          target.focus();
+        }
       }
     };
     // Focus should be managed once when the menu opens.
@@ -198,25 +206,19 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     const closeFromOutside = (event: PointerEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         restoreFocusRef.current = false;
-        onClose();
+        onClose(false);
       }
     };
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        restoreFocusRef.current = true;
-        onClose();
-        return;
-      }
-
+    // Scoped container keyboard listener handles Arrow navigation & Home/End
+    // Escape is coordinated centrally by App.tsx without competing capture listeners
+    const onMenuKeyDown = (event: KeyboardEvent) => {
       if (!menuRef.current?.contains(document.activeElement)) return;
 
       if (event.key === "Tab") {
-        // Let the browser move focus out, but dismiss the menu.
+        // Let the browser move focus out, dismiss menu without restoring focus
         restoreFocusRef.current = false;
-        onClose();
+        onClose(false);
         return;
       }
 
@@ -253,16 +255,16 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
     const closeOnViewportChange = () => {
       restoreFocusRef.current = false;
-      onClose();
+      onClose(false);
     };
 
     document.addEventListener("pointerdown", closeFromOutside, true);
-    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keydown", onMenuKeyDown);
     window.addEventListener("resize", closeOnViewportChange);
     window.addEventListener("wheel", closeOnViewportChange, { passive: true });
     return () => {
       document.removeEventListener("pointerdown", closeFromOutside, true);
-      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keydown", onMenuKeyDown);
       window.removeEventListener("resize", closeOnViewportChange);
       window.removeEventListener("wheel", closeOnViewportChange);
     };
@@ -291,6 +293,14 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       onContextMenu={(event) => {
         event.preventDefault();
         event.stopPropagation();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          restoreFocusRef.current = true;
+          onClose(true);
+        }
       }}
     >
       {items.map((item, index) => (

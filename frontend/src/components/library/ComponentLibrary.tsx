@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import type { CircuitComponent } from "../../types/circuit";
 import { ComponentCategory, ComponentCatalogItem, ComponentParameters } from "../../types/workspace";
 import { COMPONENT_CATALOG } from "../../data/componentCatalog";
@@ -14,6 +14,8 @@ interface ComponentLibraryProps {
   selectedComponentId?: string | null;
   onSelectComponent: (component: ComponentCatalogItem | null) => void;
   onSelectPlacedComponent?: (id: string) => void;
+  isCollapsed?: boolean;
+  onToggleCollapse?: () => void;
 }
 
 const COMPONENT_TYPE_LABELS: Record<string, string> = {
@@ -60,38 +62,26 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
   selectedComponentId,
   onSelectComponent,
   onSelectPlacedComponent,
+  isCollapsed: isCollapsedProp,
+  onToggleCollapse,
 }) => {
   const [activeTab, setActiveTab] = useState<"components" | "workspace">("components");
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const effectiveCollapsed = isCollapsedProp !== undefined ? isCollapsedProp : isCollapsed;
   const [searchQuery, setSearchQuery] = useState("");
   const [activeCategory, setActiveCategory] = useState<ComponentCategory | "All">("All");
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const searchInputRef = useRef<HTMLInputElement>(null);
   const isDraggingRef = useRef(false);
 
-  // Keyboard shortcut '/' to open & focus search, and 'Escape' to clear search
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const isInputFocused =
-        target?.tagName === "INPUT" ||
-        target?.tagName === "TEXTAREA" ||
-        target?.tagName === "SELECT";
-
-      if (e.key === "/" && !isInputFocused) {
-        e.preventDefault();
-        setIsCollapsed(false);
-        setActiveTab("components");
-        setTimeout(() => searchInputRef.current?.focus(), 40);
-      } else if (e.key === "Escape" && document.activeElement === searchInputRef.current) {
-        setSearchQuery("");
-        searchInputRef.current?.blur();
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  // 'Escape' clears search when search input is focused (scoped locally to input)
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      setSearchQuery("");
+      searchInputRef.current?.blur();
+    }
+  };
 
   const getDisplayValue = (item: ComponentCatalogItem) => {
     const custom = paramsMap[item.id];
@@ -144,22 +134,25 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
     }));
   };
 
-  if (isCollapsed) {
+  if (effectiveCollapsed) {
     return (
-      <div className="absolute top-4 left-4 z-20">
-        <Tooltip content="Expand Component Palette" shortcut="/" position="right">
+      <div className="w-full h-full p-2 flex flex-col items-center justify-start border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]">
+        <Tooltip content="Expand Sidebar" position="right">
           <button
             type="button"
-            onClick={() => setIsCollapsed(false)}
-            className="h-9 px-3 rounded-[var(--radius-card)] border flex items-center gap-2 text-[12px] font-medium select-none cb-interactive-surface"
-            style={{
-              boxShadow: "var(--shadow-panel)",
+            onClick={() => {
+              if (onToggleCollapse) {
+                onToggleCollapse();
+              } else {
+                setIsCollapsed(false);
+              }
             }}
-            aria-label="Expand Component Palette"
+            className="w-8 h-8 rounded-[var(--radius-control)] border flex items-center justify-center cb-interactive-surface"
+            aria-label="Expand Sidebar"
+            data-testid="expand-sidebar-button"
           >
             <svg
-              className="w-4 h-4 shrink-0"
-              style={{ color: "var(--accent-primary)" }}
+              className="w-4 h-4"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -167,22 +160,8 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
               strokeLinecap="round"
               strokeLinejoin="round"
             >
-              <rect x="3" y="3" width="7" height="7" rx="1" />
-              <rect x="14" y="3" width="7" height="7" rx="1" />
-              <rect x="14" y="14" width="7" height="7" rx="1" />
-              <rect x="3" y="14" width="7" height="7" rx="1" />
+              <polyline points="9 18 15 12 9 6" />
             </svg>
-            <span>Palette</span>
-            <kbd
-              className="px-1.5 py-0.5 rounded text-[10px] font-mono border leading-none"
-              style={{
-                backgroundColor: "var(--bg-elevated)",
-                borderColor: "var(--border-strong)",
-                color: "var(--text-muted)",
-              }}
-            >
-              /
-            </kbd>
           </button>
         </Tooltip>
       </div>
@@ -193,7 +172,7 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
     <div
       role="region"
       aria-label="Component Palette & Workspace Browser"
-      className="absolute top-4 left-4 z-20 w-[276px] md:w-[304px] max-w-[calc(100vw-2rem)] max-sm:max-h-[calc(46vh)] max-h-[calc(100vh-156px)] cb-panel flex flex-col select-none overflow-hidden"
+      className="w-full h-full flex flex-col select-none overflow-hidden bg-[var(--bg-surface)] text-[var(--text-primary)] border-r border-[var(--border-subtle)]"
     >
       {/* Palette Header: Dual Tabs (Components | Workspace) + Collapse */}
       <div
@@ -268,12 +247,19 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
           </button>
         </div>
 
-        <Tooltip content="Collapse Palette" position="bottom">
+        <Tooltip content="Collapse Sidebar" position="bottom">
           <button
             type="button"
-            onClick={() => setIsCollapsed(true)}
+            onClick={() => {
+              if (onToggleCollapse) {
+                onToggleCollapse();
+              } else {
+                setIsCollapsed(true);
+              }
+            }}
             className="w-7 h-7 flex items-center justify-center rounded-[var(--radius-control)] cb-ghost-btn"
-            aria-label="Collapse Palette"
+            aria-label="Collapse Sidebar"
+            data-testid="collapse-sidebar-button"
           >
             <svg
               className="w-3.5 h-3.5"
@@ -284,7 +270,7 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
               strokeLinecap="round"
               strokeLinejoin="round"
             >
-              <line x1="5" y1="12" x2="19" y2="12" />
+              <polyline points="15 18 9 12 15 6" />
             </svg>
           </button>
         </Tooltip>
@@ -325,6 +311,7 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
                   placeholder="Search components..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={handleSearchKeyDown}
                   className="w-full bg-transparent border-none outline-none text-[12px] placeholder:text-[var(--text-muted)]"
                   style={{ color: "var(--text-primary)" }}
                   aria-label="Search component catalogue"
@@ -489,7 +476,7 @@ export const ComponentLibrary: React.FC<ComponentLibraryProps> = ({
                                   }}
                                   aria-pressed={isPlacementActive}
                                   style={{ borderColor: "var(--border-subtle)" }}
-                                  className={`group relative w-full text-left px-3 py-2.5 flex items-start gap-2.5 transition-colors cursor-pointer cb-focus-ring ${
+                                  className={`group relative w-full text-left px-3 py-2.5 flex items-start gap-2.5 transition-colors cursor-grab active:cursor-grabbing cb-focus-ring ${
                                     isPlacementActive
                                       ? "bg-[var(--selected-bg)] text-[var(--selected-text)]"
                                       : "bg-transparent text-[var(--text-primary)] hover:bg-[var(--hover-bg)] hover:text-[var(--hover-text)] active:bg-[var(--active-bg)]"

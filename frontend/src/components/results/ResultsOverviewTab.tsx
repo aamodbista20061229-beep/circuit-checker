@@ -14,7 +14,8 @@ export interface ResultsOverviewTabProps {
   lastRunTimestamp: number | null;
   canSimulate: boolean;
   isSimulating: boolean;
-  engine?: string;
+  configuredEngine?: string;
+  verification?: Record<string, unknown> | null;
   onRerun: () => void;
 }
 
@@ -28,7 +29,8 @@ export const ResultsOverviewTab: React.FC<ResultsOverviewTabProps> = ({
   lastRunTimestamp,
   canSimulate,
   isSimulating,
-  engine = "MNA Numerical Solver",
+  configuredEngine = "mna",
+  verification = null,
   onRerun,
 }) => {
   const componentCount = circuit.components.length;
@@ -122,13 +124,34 @@ export const ResultsOverviewTab: React.FC<ResultsOverviewTabProps> = ({
         {/* Status & Engine Card */}
         <div className="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-col gap-1">
           <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-            Solver Engine
+            Solver & Verification
           </span>
           <span className="font-semibold text-sm text-[var(--text-primary)]">
-            {engine}
+            MNA (numerical)
           </span>
           <span className="text-[11px] text-[var(--text-secondary)]">
-            Mode: <strong className="uppercase">{mode}</strong>
+            ngspice:{" "}
+            <strong className="font-medium text-[var(--text-primary)]">
+              {verification
+                ? verification.status === "verified"
+                  ? "Verified"
+                  : verification.status === "verified_with_differences"
+                  ? "Verified with differences"
+                  : verification.status === "mismatch_detected"
+                  ? "Mismatch detected"
+                  : verification.status === "simulation_failed"
+                  ? "Failed"
+                  : verification.status === "verification_unavailable"
+                  ? "Unavailable"
+                  : String(verification.status ?? "Reported")
+                : configuredEngine === "ngspice"
+                ? "Requested (no report)"
+                : "Not requested"}
+            </strong>
+          </span>
+          <span className="text-[10px] text-[var(--text-muted)] font-mono">
+            Mode: {mode.toUpperCase()}
+            {configuredEngine && ` • Req: ${configuredEngine.toUpperCase()}`}
           </span>
         </div>
 

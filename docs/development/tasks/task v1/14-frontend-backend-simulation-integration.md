@@ -409,7 +409,7 @@ Phase 4 implemented the dedicated simulation orchestration hook, lifecycle state
 1. **Results Dock Container (`frontend/src/components/results/ResultsDock.tsx`)**:
    - Collapsible bottom panel with 38px collapsed height ("Ready to simulate", mode pill, stale indicator, execution time, quick Re-run, in-flight Cancel button) and 300px fixed expanded height.
    - Automatic expansion on new successful simulation run (`status === "success"` with new snapshot) and automatic switch to mode-appropriate tab (DC Table, Waveforms, or Phasors).
-   - Automatic expansion to Diagnostics tab on simulation failure when no prior results exist.
+   - Dock remains collapsed at 38px on simulation failure; error badge and diagnostics count are visible in the collapsed header.
    - Result preservation: when subsequent runs fail or are cancelled, previous snapshot is retained with light loading overlay, allowing previous tables and waveforms to remain accessible.
 2. **Engineering Utilities & Physics/Solver Conventions (`frontend/src/components/results/unitFormatting.ts`)**:
    - `formatEngineering()` with standard SI engineering prefixes ($p, n, \mu, m, \text{none}, k, M, G$).
@@ -429,10 +429,17 @@ Phase 4 implemented the dedicated simulation orchestration hook, lifecycle state
 5. **Workspace Integration (`frontend/src/App.tsx`)**:
    - Integrated `<ResultsDock />` directly below workspace canvas layout, passing `simulation` and `editor.circuit`.
    - Removed duplicate floating error toast as error handling and diagnostics are managed within the Results Dock.
-6. **Verification Suite**:
-   - 31 new dedicated Vitest tests across `unitFormatting.test.ts` (15), `WaveformPlot.test.tsx` (4), and `ResultsDock.test.tsx` (12).
-   - Full frontend Vitest suite passing (22 files, 226 tests).
-   - TypeScript and Vite production build clean (`tsc --noEmit && vite build`, 0 errors, 2.26s).
+6. **Phase 5 Post-Implementation Remediation & Resolution**:
+   - **Audit Finding 1 (Dock Expansion Lifecycle)**: Removed auto-expansion on `status === "error"`. Dock remains collapsed at 38px on failure with visible error badge and diagnostics count in the header. User manual collapse persists until next successful simulation. Previous successful simulation snapshots are preserved across subsequent failed or cancelled runs.
+   - **Audit Finding 2 (Truthful Solver Identification)**: Truthfully identified MNA as the sole authoritative primary numerical solver (`Primary Solver: MNA (numerical)`); displayed ngspice verification status badge and comparison without claiming ngspice was the primary solver.
+   - **Audit Finding 3 (Complete AC Phasor Measurements)**: Added component branch phasors ($V$ and $I$ polar, rectangular, and RMS) and complex impedance $Z = V/I$ with zero-current guard ($|I| < 10^{-12}\text{ A} \implies \text{"Open Circuit (N/A)"}$) and phase normalization strictly to $(-180^\circ, 180^\circ]$ mapping $-180^\circ \to +180^\circ$.
+   - **Audit Finding 4 (DC Power Direction Policy & Tolerance Callout)**: Added explanatory callout card adjacent to the DC component operating-points table detailing the dual-threshold policy $\varepsilon_P = \max(10^{-15}\text{ W}, 10^{-6} \times P_{\text{scale}})$, dynamic threshold values, mixed-power caveat (e.g. 100 kW vs 50 mW), and authoritative backend measurement notice: *"The numerical backend power value displayed in the table remains authoritative and unmodified, subject to the solver's numerical precision."*
+   - **Audit Finding 5 (Waveform Summary Metrics)**: Added summary metrics strip below transient SVG chart displaying $\min, \max, \text{pk-to-pk}$ computed on raw unmodified `trace.values` without mutating arrays or introducing downsampling distortions.
+   - **Audit Finding 6 (Genuine Integration Test)**: Created `frontend/src/components/results/__tests__/ResultsDockIntegration.test.tsx` verifying the complete 7-step lifecycle with real `useCircuitEditor`, `useSimulation`, and `ResultsDock` (an in-memory React hook and component DOM integration test running in jsdom; it is not a browser end-to-end test).
+7. **Verification Suite**:
+   - 36 dedicated Vitest tests across `unitFormatting.test.ts` (19), `WaveformPlot.test.tsx` (4), `ResultsDock.test.tsx` (12), and `ResultsDockIntegration.test.tsx` (1).
+   - Full frontend Vitest suite passing (23 files, 261 tests, 0 failed).
+   - TypeScript and Vite production build clean (`tsc --noEmit && vite build`, 0 errors, 2.41s).
    - Full backend pytest suite passing (105 tests, 1 warning, 0 regressions).
 
 ---

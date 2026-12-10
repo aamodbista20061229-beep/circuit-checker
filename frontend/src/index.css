@@ -81,6 +81,7 @@
   --focus-ring-offset: #0B0D11;
   --shadow-panel: 0 18px 40px -6px rgba(0, 0, 0, 0.72), 0 6px 16px -4px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
   --shadow-tooltip: 0 10px 24px -4px rgba(0, 0, 0, 0.75), 0 2px 6px rgba(0, 0, 0, 0.5);
+  --shadow-drag: 0 14px 28px -4px rgba(0, 0, 0, 0.55), 0 0 16px rgba(0, 194, 178, 0.35);
 }
 
 [data-theme="light"] {
@@ -139,6 +140,7 @@
   --focus-ring-offset: #FFFFFF;
   --shadow-panel: 0 18px 38px -8px rgba(15, 23, 42, 0.14), 0 6px 16px -4px rgba(15, 23, 42, 0.07);
   --shadow-tooltip: 0 10px 24px -4px rgba(15, 23, 42, 0.28), 0 2px 6px rgba(15, 23, 42, 0.16);
+  --shadow-drag: 0 14px 28px -4px rgba(15, 23, 42, 0.22), 0 0 16px rgba(8, 145, 178, 0.30);
 }
 
 * {
@@ -324,6 +326,11 @@ input.cb-no-spinner[type="number"] {
   .animate-pulse {
     animation: none !important;
   }
+
+  [data-dragging="true"] {
+    transform: none !important;
+    transition: none !important;
+  }
 }
 
 .font-mono {
@@ -394,3 +401,17 @@ input.cb-no-spinner[type="number"] {
   box-shadow: 0 0 12px rgba(8, 145, 178, 0.06) !important;
 }
 
+/* Modern Node Dragging Feedback */
+.react-flow__node {
+  cursor: grab;
+}
+
+.react-flow__node.dragging,
+.react-flow__node:active {
+  cursor: grabbing !important;
+  z-index: 1000 !important;
+}
+
+.react-flow__node.dragging * {
+  cursor: grabbing !important;
+}

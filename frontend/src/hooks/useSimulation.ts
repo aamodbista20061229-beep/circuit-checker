@@ -16,6 +16,7 @@ import {
   isMeasurementSnapshotCurrent,
   parseMeasurementSnapshot,
 } from "../utils/measurementContract";
+import { areFrequenciesEqual } from "../utils/circuitAdapter";
 
 /**
  * Lifecycle states of the simulation orchestrator.
@@ -44,6 +45,7 @@ export interface SimulationState {
   errorMessage: string | null;
   executionDurationMs: number | null;
   lastRunTimestamp: number | null;
+  configuredEngine: SimulationEngine | string;
 }
 
 /**
@@ -61,6 +63,8 @@ export interface UseSimulationOptions {
   circuit: CircuitDocument;
   unroutableConnectionIds?: ReadonlySet<string>;
   engine?: SimulationEngine | string;
+  isManipulating?: boolean;
+  manipulationReason?: string;
   onSuccess?: (
     result: SimulationResponse,
     snapshot: MeasurementSnapshot | null,
@@ -115,10 +119,20 @@ export function createValidationErrorFromDiagnostics(
 function getPreliminaryEligibility(
   circuit: CircuitDocument,
   unroutableConnectionIds?: ReadonlySet<string>,
+  isManipulating?: boolean,
+  manipulationReason?: string,
 ): {
   canSimulate: boolean;
   disabledReason?: string;
 } {
+  if (isManipulating) {
+    return {
+      canSimulate: false,
+      disabledReason:
+        manipulationReason ??
+        "Finish manipulating circuit elements before simulating.",
+    };
+  }
   if (unroutableConnectionIds && unroutableConnectionIds.size > 0) {
     const ids = Array.from(unroutableConnectionIds).join(", ");
     return {
@@ -146,6 +160,8 @@ export function useSimulation(
     circuit,
     unroutableConnectionIds,
     engine: defaultEngine = "mna",
+    isManipulating = false,
+    manipulationReason,
     onSuccess,
     onError,
   } = options;
@@ -170,6 +186,10 @@ export function useSimulation(
   circuitRef.current = circuit;
   const unroutableConnectionIdsRef = useRef(unroutableConnectionIds);
   unroutableConnectionIdsRef.current = unroutableConnectionIds;
+  const isManipulatingRef = useRef(isManipulating);
+  isManipulatingRef.current = isManipulating;
+  const manipulationReasonRef = useRef(manipulationReason);
+  manipulationReasonRef.current = manipulationReason;
   const defaultEngineRef = useRef(defaultEngine);
   defaultEngineRef.current = defaultEngine;
   const onSuccessRef = useRef(onSuccess);
@@ -220,6 +240,25 @@ export function useSimulation(
       setError(null);
       setErrorMessage(null);
 
+      // Check active canvas manipulation synchronous pre-flight gate
+      if (isManipulatingRef.current) {
+        const manipError = new SimulationApiError({
+          message:
+            manipulationReasonRef.current ??
+            "Cannot simulate while circuit elements are being manipulated.",
+          code: "ACTIVE_MANIPULATION",
+          statusCode: 0,
+          severity: "error",
+        });
+        setStatus("error");
+        setError(manipError);
+        setErrorMessage(manipError.toUserMessage());
+        onErrorRef.current?.(manipError);
+        isRunningRef.current = false;
+        abortControllerRef.current = null;
+        return null;
+      }
+
       // Check unroutable connections pre-flight gate
       const unroutableIds = unroutableConnectionIdsRef.current;
       if (unroutableIds && unroutableIds.size > 0) {
@@ -227,7 +266,7 @@ export function useSimulation(
         const routingError = new SimulationApiError({
           message: `Cannot simulate: wire connection(s) cannot be routed without obstacle collision (${ids})`,
           code: "UNROUTABLE_CONNECTIONS",
-          statusCode: 422,
+          statusCode: 0,
           severity: "error",
         });
         setStatus("error");
@@ -271,6 +310,132 @@ export function useSimulation(
           setErrorMessage(valError.toUserMessage());
           onErrorRef.current?.(valError);
           return null;
+        }
+
+        // 4b. Local AC Preflight Validation
+        if (effectiveAnalysis.mode === "ac") {
+          const acFreq = effectiveAnalysis.ac_frequency_hz;
+          if (
+            typeof acFreq !== "number" ||
+            !Number.isFinite(acFreq) ||
+            acFreq <= 0
+          ) {
+            const preflightError = new SimulationApiError({
+              message:
+                "AC analysis mode requires a positive finite frequency in Hz.",
+              code: "INVALID_AC_ANALYSIS_FREQUENCY",
+              statusCode: 0,
+              severity: "error",
+              suggestion:
+                "Specify a positive operating frequency in the toolbar or analysis settings.",
+              details: [
+                ...valResponse.diagnostics.map((d) => ({
+                  field:
+                    d.component_ids.length > 0
+                      ? d.component_ids.join(", ")
+                      : undefined,
+                  message: d.message,
+                  type: d.code,
+                })),
+                {
+                  field: "analysis.ac_frequency_hz",
+                  message:
+                    "AC analysis mode requires a positive finite frequency in Hz.",
+                  type: "INVALID_AC_ANALYSIS_FREQUENCY",
+                },
+              ],
+            });
+            setStatus("error");
+            setError(preflightError);
+            setErrorMessage(preflightError.toUserMessage());
+            onErrorRef.current?.(preflightError);
+            return null;
+          }
+
+          const acSources = effectiveCircuit.components.filter(
+            (c) =>
+              c.type === "ac_voltage_source" || c.type === "ac_current_source",
+          );
+
+          const invalidSource = acSources.find((s) => {
+            const f = s.parameters.frequency;
+            return typeof f !== "number" || !Number.isFinite(f) || f <= 0;
+          });
+
+          if (invalidSource) {
+            const preflightError = new SimulationApiError({
+              message: `AC source ${invalidSource.designator} requires a positive finite frequency in Hz.`,
+              code: "INVALID_AC_SOURCE_PARAMETER",
+              statusCode: 0,
+              severity: "error",
+              suggestion:
+                "Update the component frequency to a positive finite value.",
+              details: [
+                ...valResponse.diagnostics.map((d) => ({
+                  field:
+                    d.component_ids.length > 0
+                      ? d.component_ids.join(", ")
+                      : undefined,
+                  message: d.message,
+                  type: d.code,
+                })),
+                {
+                  field: invalidSource.id,
+                  message: `AC source ${invalidSource.designator} has invalid frequency: ${invalidSource.parameters.frequency}`,
+                  type: "INVALID_AC_SOURCE_PARAMETER",
+                },
+              ],
+            });
+            setStatus("error");
+            setError(preflightError);
+            setErrorMessage(preflightError.toUserMessage());
+            onErrorRef.current?.(preflightError);
+            return null;
+          }
+
+          if (acSources.length > 1) {
+            const firstFreq = acSources[0].parameters.frequency as number;
+            const mismatchedSource = acSources.find(
+              (s) =>
+                !areFrequenciesEqual(
+                  s.parameters.frequency as number,
+                  firstFreq,
+                ),
+            );
+
+            if (mismatchedSource) {
+              const f1 = firstFreq;
+              const f2 = mismatchedSource.parameters.frequency;
+              const preflightError = new SimulationApiError({
+                message: `AC phasor analysis requires all AC sources to operate at the same frequency. Found sources with differing frequencies (${f1} Hz and ${f2} Hz). Use Transient analysis to simulate multi-frequency circuits.`,
+                code: "AC_FREQUENCY_MISMATCH",
+                statusCode: 0,
+                severity: "error",
+                suggestion:
+                  'Synchronize AC source frequencies or use "Set All to Common Frequency" in the toolbar.',
+                details: [
+                  ...valResponse.diagnostics.map((d) => ({
+                    field:
+                      d.component_ids.length > 0
+                        ? d.component_ids.join(", ")
+                        : undefined,
+                    message: d.message,
+                    type: d.code,
+                  })),
+                  {
+                    field: `${acSources[0].id}, ${mismatchedSource.id}`,
+                    message: `AC source frequency mismatch: ${acSources[0].designator} (${f1} Hz) vs ${mismatchedSource.designator} (${f2} Hz)`,
+                    type: "AC_FREQUENCY_MISMATCH",
+                  },
+                ],
+              });
+              setStatus("error");
+              setError(preflightError);
+              setErrorMessage(preflightError.toUserMessage());
+              onErrorRef.current?.(preflightError);
+              return null;
+            }
+          }
         }
 
         // 5. Transition to solver execution
@@ -418,8 +583,14 @@ export function useSimulation(
 
   // Derived properties
   const preliminary = useMemo(
-    () => getPreliminaryEligibility(circuit, unroutableConnectionIds),
-    [circuit, unroutableConnectionIds],
+    () =>
+      getPreliminaryEligibility(
+        circuit,
+        unroutableConnectionIds,
+        isManipulating,
+        manipulationReason,
+      ),
+    [circuit, unroutableConnectionIds, isManipulating, manipulationReason],
   );
 
   const isSimulating = status === "simulating" || status === "validating";
@@ -451,6 +622,7 @@ export function useSimulation(
     errorMessage,
     executionDurationMs,
     lastRunTimestamp,
+    configuredEngine: defaultEngine,
     runSimulation,
     cancelSimulation,
     clearError,

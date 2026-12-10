@@ -1,28 +1,79 @@
 import React, { useEffect, useState } from "react";
 import { AnalysisMode } from "../../types/workspace";
+import type { BackendAnalysisMode } from "../../types/circuit";
+import type {
+  DetectedAnalysisMode,
+  RecommendedSolverMode,
+  ClassificationResult,
+} from "../../utils/analysisClassifier";
+import type { SelectedAnalysisMode } from "../../hooks/useCircuitEditor";
 import { useTheme } from "../../context/ThemeContext";
 import { Tooltip } from "../ui/Tooltip";
 import { LivingLogo } from "./LivingLogo";
 import { AnalysisModeDropdown } from "./AnalysisModeDropdown";
+import { AcFrequencyInput } from "./AcFrequencyInput";
+import { TransientGridControls } from "./TransientGridControls";
+import { LayoutPresetsDropdown } from "./LayoutPresetsDropdown";
+import { LayoutPresetId } from "../../utils/workspacePreferences";
 
 export interface TopToolbarProps {
   analysisMode: AnalysisMode;
   onAnalysisModeChange: (mode: AnalysisMode) => void;
+  selectedAnalysisMode?: SelectedAnalysisMode;
+  detectedMode?: DetectedAnalysisMode;
+  recommendedMode?: RecommendedSolverMode;
+  effectiveMode?: BackendAnalysisMode;
+  classification?: ClassificationResult;
+  onResetToAutoMode?: () => void;
+  acFrequencyHz?: number | null;
+  onAcFrequencyChange?: (frequencyHz: number) => void;
+  transientGrid?: { t_stop_s: number | null; t_step_s: number | null };
+  onTransientGridChange?: (grid: { t_stop_s: number; t_step_s: number }) => void;
+  onResetTransientGrid?: () => void;
+  onSnapTransientGrid?: () => void;
   onRunSimulation?: () => void;
+  onOpenComponentBrowser?: () => void;
   isSimulating?: boolean;
   isValidating?: boolean;
   canSimulate?: boolean;
+  isManipulating?: boolean;
   simulationDisabledReason?: string;
+  isSidebarCollapsed?: boolean;
+  onToggleSidebar?: () => void;
+  activePreset?: LayoutPresetId | "custom";
+  onSelectPreset?: (presetId: LayoutPresetId) => void;
+  smartAssistanceEnabled?: boolean;
+  onToggleSmartAssistance?: () => void;
 }
 
 export const TopToolbar: React.FC<TopToolbarProps> = ({
   analysisMode,
   onAnalysisModeChange,
+  selectedAnalysisMode,
+  detectedMode,
+  recommendedMode,
+  effectiveMode,
+  classification,
+  onResetToAutoMode,
+  acFrequencyHz,
+  onAcFrequencyChange,
+  transientGrid,
+  onTransientGridChange,
+  onResetTransientGrid,
+  onSnapTransientGrid,
   onRunSimulation,
+  onOpenComponentBrowser,
   isSimulating = false,
   isValidating = false,
   canSimulate = false,
+  isManipulating = false,
   simulationDisabledReason,
+  isSidebarCollapsed = false,
+  onToggleSidebar,
+  activePreset = "split_workspace",
+  onSelectPreset,
+  smartAssistanceEnabled = true,
+  onToggleSmartAssistance,
 }) => {
   const { theme, toggleTheme } = useTheme();
   const [backendHealthy, setBackendHealthy] = useState<boolean | null>(null);
@@ -118,6 +169,36 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     >
       {/* Left Section: Brand Identity, Document Title & Quick Actions */}
       <div className="flex items-center gap-3 min-w-0">
+        {onToggleSidebar && (
+          <Tooltip content={isSidebarCollapsed ? "Expand Sidebar" : "Collapse Sidebar"}>
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              data-testid="toolbar-toggle-sidebar"
+              aria-label={isSidebarCollapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+              aria-expanded={!isSidebarCollapsed}
+              className="w-8 h-8 flex items-center justify-center rounded-[var(--radius-control)] border cb-interactive-surface text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <svg
+                className="w-4 h-4"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <line x1="9" y1="3" x2="9" y2="21" />
+              </svg>
+            </button>
+          </Tooltip>
+        )}
+
         <LivingLogo />
 
         <div
@@ -253,10 +334,120 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
       {/* Center Section: Primary Analysis & Simulation Action */}
       <div className="flex items-center gap-2">
+        {/* Component Browser Modal Trigger */}
+        <Tooltip
+          content="Open Component Browser"
+          shortcut="P / /"
+          subtitle={isManipulating ? "Disabled during active canvas manipulation" : "Browse and place R, L, C, Sources, Ground"}
+        >
+          <button
+            type="button"
+            onClick={onOpenComponentBrowser}
+            disabled={isManipulating}
+            className="flex items-center gap-1.5 h-8 px-2.5 rounded-[var(--radius-control)] border text-[12px] font-medium transition-colors select-none cb-interactive-surface disabled:opacity-50 disabled:cursor-not-allowed"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-primary)",
+            }}
+            aria-label="Open Component Browser (P or /)"
+            data-testid="toolbar-open-component-browser"
+          >
+            <svg
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: "var(--accent-primary)" }}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect x="3" y="3" width="7" height="7" rx="1" />
+              <rect x="14" y="3" width="7" height="7" rx="1" />
+              <rect x="14" y="14" width="7" height="7" rx="1" />
+              <rect x="3" y="14" width="7" height="7" rx="1" />
+            </svg>
+            <span className="hidden sm:inline">Components</span>
+            <kbd
+              className="hidden lg:inline-flex px-1 py-0.5 rounded text-[10px] font-mono border leading-none"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-muted)",
+              }}
+            >
+              P
+            </kbd>
+          </button>
+        </Tooltip>
+
         <AnalysisModeDropdown
           analysisMode={analysisMode}
           onAnalysisModeChange={onAnalysisModeChange}
+          selectedAnalysisMode={selectedAnalysisMode}
+          detectedMode={detectedMode}
+          recommendedMode={recommendedMode}
+          effectiveMode={effectiveMode}
+          commonFrequencyHz={acFrequencyHz ?? classification?.commonFrequencyHz}
+          onResetToAuto={onResetToAutoMode}
         />
+
+        {(effectiveMode === "ac" || (effectiveMode === undefined && analysisMode === "AC")) && (
+          <AcFrequencyInput
+            frequencyHz={acFrequencyHz}
+            onChange={onAcFrequencyChange}
+            disabled={isSimulating}
+          />
+        )}
+
+        {(effectiveMode === "transient" || (effectiveMode === undefined && analysisMode === "Transient")) && (
+          <TransientGridControls
+            tStopS={transientGrid?.t_stop_s}
+            tStepS={transientGrid?.t_step_s}
+            onGridChange={onTransientGridChange}
+            onResetGrid={onResetTransientGrid}
+            onSnapGrid={onSnapTransientGrid}
+            recommendedGrid={classification?.transientGrid}
+            samplingDiagnostics={classification?.samplingDiagnostics}
+            disabled={isSimulating}
+          />
+        )}
+
+        {(detectedMode === "mixed" || detectedMode === "multi_freq_ac") &&
+          effectiveMode !== "transient" &&
+          analysisMode !== "Transient" && (
+            <div
+              data-testid="toolbar-mode-recommendation-banner"
+              className="hidden xl:flex items-center gap-1.5 px-2 py-1 rounded text-[11px] border"
+              style={{
+                backgroundColor: "rgba(59, 130, 246, 0.12)",
+                borderColor: "rgba(59, 130, 246, 0.3)",
+                color: "#93C5FD",
+              }}
+            >
+              <span>
+                {detectedMode === "mixed"
+                  ? "Mixed DC/AC sources detected."
+                  : "Conflicting AC frequencies."}
+              </span>
+              <button
+                type="button"
+                onClick={() => onAnalysisModeChange("Transient")}
+                data-testid="toolbar-switch-to-transient-btn"
+                className="font-semibold underline hover:text-white"
+                style={{
+                  background: "none",
+                  border: "none",
+                  color: "#60A5FA",
+                  cursor: "pointer",
+                  padding: "0 2px",
+                }}
+              >
+                Use Transient
+              </button>
+            </div>
+          )}
 
         {/* Primary Simulation CTA */}
         <Tooltip
@@ -404,6 +595,54 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             </span>
           </div>
         </Tooltip>
+
+        {/* Layout Presets Dropdown */}
+        {onSelectPreset && (
+          <LayoutPresetsDropdown
+            activePreset={activePreset}
+            onSelectPreset={onSelectPreset}
+          />
+        )}
+
+        {/* Smart Assistance Toggle */}
+        {onToggleSmartAssistance && (
+          <Tooltip
+            content={`Smart Assistance ${smartAssistanceEnabled ? "(ON)" : "(OFF)"}`}
+            shortcut="Alt+S"
+            subtitle="Visual alignment guides, snap indicators, and attachment hints. Core electrical routing and solver rules remain active."
+          >
+            <button
+              type="button"
+              onClick={onToggleSmartAssistance}
+              data-testid="smart-assistance-toggle"
+              aria-pressed={smartAssistanceEnabled}
+              aria-label={`Smart Assistance ${smartAssistanceEnabled ? "Enabled" : "Disabled"} (Alt+S)`}
+              className={`flex items-center gap-1.5 h-8 px-2.5 rounded-[var(--radius-control)] border text-[12px] font-medium transition-colors select-none cb-interactive-surface ${
+                smartAssistanceEnabled
+                  ? "border-[var(--accent-primary)]/50 bg-[var(--accent-muted)]/15 text-[var(--accent-primary)]"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <svg
+                className="w-3.5 h-3.5 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
+              </svg>
+              <span className="hidden md:inline">Assist</span>
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  smartAssistanceEnabled ? "bg-emerald-400" : "bg-[var(--text-muted)]"
+                }`}
+              />
+            </button>
+          </Tooltip>
+        )}
 
         {/* Theme Switcher Toggle */}
         <Tooltip

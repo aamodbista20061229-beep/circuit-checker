@@ -248,4 +248,3 @@ def test_simulation_with_multiple_disconnected_grounds_global_eda() -> None:
     assert tr_mode == AnalysisMode.TRANSIENT
     for v in tr_result["node_voltages"][gnd1_node]:
         assert math.isclose(v, 0.0, abs_tol=1e-9)
-

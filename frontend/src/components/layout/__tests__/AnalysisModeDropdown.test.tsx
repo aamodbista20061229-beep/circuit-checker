@@ -120,4 +120,90 @@ describe("AnalysisModeDropdown", () => {
     fireEvent.keyDown(trigger, { key: "Enter" });
     expect(screen.queryByRole("listbox")).toBeNull();
   });
+
+  it("renders Auto mode with dynamic badges based on detectedMode", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <AnalysisModeDropdown
+        analysisMode="Auto"
+        onAnalysisModeChange={onChange}
+        detectedMode="dc"
+      />,
+    );
+
+    expect(screen.getByText("AUTO: DC")).toBeDefined();
+    expect(screen.getByText("Auto: DC Steady-State")).toBeDefined();
+
+    rerender(
+      <AnalysisModeDropdown
+        analysisMode="Auto"
+        onAnalysisModeChange={onChange}
+        detectedMode="ac"
+        commonFrequencyHz={1000}
+      />,
+    );
+    expect(screen.getByText("AUTO: AC (1 kHz)")).toBeDefined();
+
+    rerender(
+      <AnalysisModeDropdown
+        analysisMode="Auto"
+        onAnalysisModeChange={onChange}
+        detectedMode="mixed"
+      />,
+    );
+    expect(screen.getByText("AUTO: MIXED")).toBeDefined();
+
+    rerender(
+      <AnalysisModeDropdown
+        analysisMode="Auto"
+        onAnalysisModeChange={onChange}
+        detectedMode="multi_freq_ac"
+      />,
+    );
+    expect(screen.getByText("AUTO: MULTI-FREQ")).toBeDefined();
+  });
+
+  it("shows manual override indicator and triggers onResetToAuto", () => {
+    const onChange = vi.fn();
+    const onReset = vi.fn();
+    render(
+      <AnalysisModeDropdown
+        analysisMode="DC"
+        selectedAnalysisMode="dc"
+        onAnalysisModeChange={onChange}
+        onResetToAuto={onReset}
+      />,
+    );
+
+    const overrideTag = screen.getByTestId("analysis-mode-override-tag");
+    expect(overrideTag).toBeDefined();
+    expect(screen.getByText("Override")).toBeDefined();
+
+    const resetBtn = screen.getByTestId("reset-to-auto-button");
+    fireEvent.click(resetBtn);
+    expect(onReset).toHaveBeenCalledTimes(1);
+  });
+
+  it("displays recommendation callout and switches to Transient on button click", () => {
+    const onChange = vi.fn();
+    render(
+      <AnalysisModeDropdown
+        analysisMode="DC"
+        onAnalysisModeChange={onChange}
+        detectedMode="mixed"
+      />,
+    );
+
+    const trigger = screen.getByRole("button", { name: /Analysis Mode: DC Steady-State/i });
+    fireEvent.click(trigger);
+
+    expect(screen.getByTestId("mode-recommendation-alert")).toBeDefined();
+    expect(screen.getByText("Mixed Sources Detected")).toBeDefined();
+
+    const switchBtn = screen.getByTestId("switch-to-transient-recommendation-button");
+    fireEvent.click(switchBtn);
+
+    expect(onChange).toHaveBeenCalledWith("Transient");
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
 });

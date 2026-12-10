@@ -172,3 +172,87 @@ export function classifyAcPower(p: number, q: number): AcPowerClassification {
     reactiveState,
   };
 }
+
+/**
+ * Normalizes an angle in degrees to the standard half-open interval (-180°, 180°].
+ * The -180° boundary is explicitly mapped to +180°.
+ * Returns NaN for non-finite inputs and normalizes -0 to 0.
+ */
+export function normalizePhaseDeg(deg: number): number {
+  if (!isFinite(deg)) return NaN;
+  let normalized = ((deg + 180) % 360 + 360) % 360 - 180;
+  if (normalized === -180) {
+    normalized = 180;
+  }
+  return Object.is(normalized, -0) ? 0 : normalized;
+}
+
+export interface ComplexImpedanceResult {
+  isOpenCircuit: boolean;
+  r: number | null;
+  x: number | null;
+  zMag: number | null;
+  phaseDeg: number | null;
+  rectangularFormatted: string;
+  polarFormatted: string;
+}
+
+/**
+ * Computes complex impedance Z = V / I with zero-current guard (|I| < 1e-12 A).
+ * - V = vr + j*vi
+ * - I = ir + j*ii
+ * - Z = (vr + j*vi) / (ir + j*ii)
+ * - Returns isOpenCircuit: true and "Open Circuit (N/A)" when |I| < 1e-12 A.
+ */
+export function calculateComplexImpedance(
+  vr: number,
+  vi: number,
+  ir: number,
+  ii: number,
+): ComplexImpedanceResult {
+  const iMag = Math.sqrt(ir * ir + ii * ii);
+  const vMag = Math.sqrt(vr * vr + vi * vi);
+
+  if (iMag < 1e-12 || !isFinite(iMag) || !isFinite(vMag)) {
+    return {
+      isOpenCircuit: true,
+      r: null,
+      x: null,
+      zMag: null,
+      phaseDeg: null,
+      rectangularFormatted: "Open Circuit (N/A)",
+      polarFormatted: "Open Circuit (N/A)",
+    };
+  }
+
+  const denom = ir * ir + ii * ii;
+  const r = (vr * ir + vi * ii) / denom;
+  const x = (vi * ir - vr * ii) / denom;
+  const zMag = vMag / iMag;
+
+  const vPhase = Math.atan2(vi, vr) * (180 / Math.PI);
+  const iPhase = Math.atan2(ii, ir) * (180 / Math.PI);
+  const phaseDeg = normalizePhaseDeg(vPhase - iPhase);
+
+  if (!isFinite(r) || !isFinite(x) || !isFinite(zMag) || isNaN(phaseDeg)) {
+    return {
+      isOpenCircuit: false,
+      r: null,
+      x: null,
+      zMag: null,
+      phaseDeg: null,
+      rectangularFormatted: "N/A",
+      polarFormatted: "N/A",
+    };
+  }
+
+  return {
+    isOpenCircuit: false,
+    r,
+    x,
+    zMag,
+    phaseDeg,
+    rectangularFormatted: formatPhasorRect(r, x, "Ω"),
+    polarFormatted: formatPhasorPolar(zMag, phaseDeg, "Ω"),
+  };
+}

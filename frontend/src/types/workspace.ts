@@ -1,6 +1,6 @@
 export type ThemeMode = "dark" | "light";
 
-export type AnalysisMode = "DC" | "AC" | "Transient";
+export type AnalysisMode = "Auto" | "DC" | "AC" | "Transient";
 
 export type ComponentCategory = "Basic Components" | "Sources" | "Connections";
 

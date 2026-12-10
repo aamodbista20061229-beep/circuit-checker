@@ -159,17 +159,21 @@ export function serializeCircuitDocument(
 
 /**
  * Builds the top-level request payload for POST /api/v1/circuits/simulate.
+ * Ensures strict 1:1 parity between root payload.analysis and nested payload.circuit.analysis,
+ * deterministically resolving effective analysis via (options.analysis ?? options.circuit.analysis).
  */
 export function buildSimulateRequestPayload(
   options: SimulateCircuitOptions,
 ): SimulateCircuitRequest {
-  const analysis = serializeAnalysisConfig(
-    options.analysis ?? options.circuit.analysis,
-  );
+  const effectiveAnalysis = options.analysis ?? options.circuit.analysis;
+  const analysis = serializeAnalysisConfig(effectiveAnalysis);
   const circuit = serializeCircuitDocument(options.circuit, analysis);
 
   return {
-    circuit,
+    circuit: {
+      ...circuit,
+      analysis,
+    },
     analysis,
     engine: options.engine ?? "mna",
   };

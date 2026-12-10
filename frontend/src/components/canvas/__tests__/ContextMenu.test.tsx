@@ -154,7 +154,7 @@ describe("ContextMenu", () => {
       { id: "a", label: "Alpha", onSelect: noop },
     ]);
 
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(document.activeElement ?? window, { key: "Escape" });
 
     expect(onClose).toHaveBeenCalledTimes(1);
   });

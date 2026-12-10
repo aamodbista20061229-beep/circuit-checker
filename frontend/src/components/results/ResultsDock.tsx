@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import type { CircuitDocument } from "../../types/circuit";
 import type { UseSimulationReturn } from "../../hooks/useSimulation";
 import type { RawTransientResult } from "../../types/measurements";
+import type { DockPosition } from "../../utils/workspacePreferences";
 import { DEFAULT_COLORS, WaveformPlot, type WaveformTrace } from "./WaveformPlot";
 import { ResultsOverviewTab } from "./ResultsOverviewTab";
 import { ResultsTableTab } from "./ResultsTableTab";
@@ -19,15 +20,51 @@ export interface ResultsDockProps {
   simulation: UseSimulationReturn;
   circuit: CircuitDocument;
   className?: string;
+  dockPosition?: DockPosition;
+  onToggleDockPosition?: () => void;
+  isCollapsed?: boolean;
+  onToggleCollapse?: () => void;
+  isMaximized?: boolean;
+  onToggleMaximize?: () => void;
+  dockHeight?: number;
+  dockWidth?: number;
 }
 
 export const ResultsDock: React.FC<ResultsDockProps> = ({
   simulation,
   circuit,
   className = "",
+  dockPosition = "bottom",
+  onToggleDockPosition,
+  isCollapsed: isCollapsedProp,
+  onToggleCollapse,
+  isMaximized: isMaximizedProp,
+  onToggleMaximize,
+  dockHeight = 300,
+  dockWidth = 380,
 }) => {
-  const [isCollapsed, setIsCollapsed] = useState<boolean>(true);
+  const [internalCollapsed, setInternalCollapsed] = useState<boolean>(true);
+  const [internalMaximized, setInternalMaximized] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<ResultsTabId>("overview");
+
+  const isCollapsed = isCollapsedProp !== undefined ? isCollapsedProp : internalCollapsed;
+  const isMaximized = isMaximizedProp !== undefined ? isMaximizedProp : internalMaximized;
+
+  const handleToggleCollapse = () => {
+    if (onToggleCollapse) {
+      onToggleCollapse();
+    } else {
+      setInternalCollapsed((prev) => !prev);
+    }
+  };
+
+  const handleToggleMaximize = () => {
+    if (onToggleMaximize) {
+      onToggleMaximize();
+    } else {
+      setInternalMaximized((prev) => !prev);
+    }
+  };
 
   const mode = simulation.snapshot?.mode ?? circuit.analysis.mode;
   const hasResults = simulation.snapshot !== null;
@@ -36,7 +73,9 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
   // Auto-expand and select appropriate tab on successful simulation run
   useEffect(() => {
     if (simulation.status === "success" && simulation.snapshot) {
-      setIsCollapsed(false);
+      if (isCollapsed) {
+        handleToggleCollapse();
+      }
       // Select the most natural tab for the analysis mode
       if (simulation.snapshot.mode === "transient") {
         setActiveTab("waveforms");
@@ -47,14 +86,6 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
       }
     }
   }, [simulation.status, simulation.snapshot?.runId]);
-
-  // If an error occurs and there are no previous results, open diagnostics
-  useEffect(() => {
-    if (simulation.status === "error" && !simulation.snapshot) {
-      setIsCollapsed(false);
-      setActiveTab("diagnostics");
-    }
-  }, [simulation.status]);
 
   // Extract transient waveform traces safely without mutation
   const { timePoints, waveformTraces } = useMemo(() => {
@@ -122,12 +153,56 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
     (simulation.validation?.diagnostics?.length ?? 0) +
     (simulation.error ? 1 : 0);
 
+  if (dockPosition === "right" && isCollapsed) {
+    return (
+      <div
+        data-testid="results-dock"
+        className={`w-[38px] h-full border-l border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-col items-center py-2 z-30 select-none ${className}`}
+        style={{ backgroundColor: "var(--bg-elevated)" }}
+      >
+        <button
+          type="button"
+          onClick={handleToggleCollapse}
+          data-testid="results-dock-toggle"
+          className="w-7 h-7 flex items-center justify-center rounded hover:bg-[var(--bg-main)] text-[var(--text-primary)] transition-colors"
+          title="Expand Results Dock"
+          aria-expanded={false}
+          aria-label="Expand Results Dock"
+        >
+          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <polyline points="15 18 9 12 15 6" />
+          </svg>
+        </button>
+        <div
+          className="mt-6 text-[10.5px] font-semibold tracking-wider text-[var(--text-secondary)] uppercase select-none cursor-pointer"
+          style={{ writingMode: "vertical-rl", transform: "rotate(180deg)" }}
+          onClick={handleToggleCollapse}
+        >
+          SIMULATION RESULTS
+        </div>
+        {simulation.isStale && hasResults && (
+          <span className="w-2 h-2 mt-4 rounded-full bg-amber-400 animate-pulse" title="Stale results" />
+        )}
+        {diagnosticsCount > 0 && (
+          <span className="mt-3 px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-rose-500 text-white">
+            {diagnosticsCount}
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  const isBottom = dockPosition === "bottom";
+
   return (
     <div
       data-testid="results-dock"
-      className={`w-full border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)] transition-[height] duration-200 ease-in-out flex flex-col z-30 select-none ${className}`}
+      className={`bg-[var(--bg-elevated)] transition-[height,width] duration-200 ease-in-out flex flex-col z-30 select-none ${
+        isBottom ? "w-full border-t" : "h-full border-l"
+      } border-[var(--border-subtle)] ${className}`}
       style={{
-        height: isCollapsed ? 38 : 300,
+        height: isBottom ? (isCollapsed ? 38 : isMaximized ? "100%" : dockHeight) : "100%",
+        width: !isBottom ? (isCollapsed ? 38 : isMaximized ? "100%" : dockWidth) : "100%",
         backgroundColor: "var(--bg-elevated)",
       }}
     >
@@ -138,7 +213,7 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
           {/* Expand/Collapse Button */}
           <button
             type="button"
-            onClick={() => setIsCollapsed((prev) => !prev)}
+            onClick={handleToggleCollapse}
             data-testid="results-dock-toggle"
             className="flex items-center gap-1.5 px-2 py-1 rounded hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] font-medium transition-colors"
             title={isCollapsed ? "Expand Results Dock" : "Collapse Results Dock"}
@@ -153,7 +228,11 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
               stroke="currentColor"
               strokeWidth="2"
             >
-              <polyline points="18 15 12 9 6 15" />
+              {isBottom ? (
+                <polyline points="18 15 12 9 6 15" />
+              ) : (
+                <polyline points="9 18 15 12 9 6" />
+              )}
             </svg>
             <span className="font-semibold text-[11px] tracking-wide">
               SIMULATION RESULTS
@@ -267,9 +346,21 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
               <span>{simulation.isValidating ? "Validating..." : "Simulating..."}</span>
             </div>
           ) : simulation.status === "error" ? (
-            <div className="flex items-center gap-1.5 text-rose-400 font-medium text-[11px]">
+            <div
+              data-testid="results-dock-error-badge"
+              className="flex items-center gap-1.5 text-rose-400 font-medium text-[11px]"
+            >
               <span className="w-2 h-2 rounded-full bg-rose-400" />
               <span>Simulation Error</span>
+              {diagnosticsCount > 0 && (
+                <span
+                  data-testid="dock-header-diagnostics-badge"
+                  className="px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-rose-500 text-white"
+                  title={`${diagnosticsCount} diagnostic issue(s)`}
+                >
+                  {diagnosticsCount}
+                </span>
+              )}
             </div>
           ) : hasResults ? (
             <div className="flex items-center gap-1.5 text-emerald-400 font-medium text-[11px]">
@@ -309,10 +400,62 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
             </button>
           )}
 
+          {/* Position Toggle Button */}
+          {onToggleDockPosition && (
+            <button
+              type="button"
+              onClick={onToggleDockPosition}
+              data-testid="dock-position-toggle"
+              title={dockPosition === "bottom" ? "Dock to Right" : "Dock to Bottom"}
+              aria-label={dockPosition === "bottom" ? "Dock to Right" : "Dock to Bottom"}
+              className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
+            >
+              {dockPosition === "bottom" ? (
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="18" height="18" rx="2" />
+                  <line x1="15" y1="3" x2="15" y2="21" />
+                </svg>
+              ) : (
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="18" height="18" rx="2" />
+                  <line x1="3" y1="15" x2="21" y2="15" />
+                </svg>
+              )}
+            </button>
+          )}
+
+          {/* Maximize / Restore Button */}
+          {onToggleMaximize && !isCollapsed && (
+            <button
+              type="button"
+              onClick={handleToggleMaximize}
+              data-testid="dock-maximize-toggle"
+              title={isMaximized ? "Restore Results Dock" : "Maximize Results Dock"}
+              aria-label={isMaximized ? "Restore Results Dock" : "Maximize Results Dock"}
+              className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
+            >
+              {isMaximized ? (
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="4 14 10 14 10 20" />
+                  <polyline points="20 10 14 10 14 4" />
+                  <line x1="14" y1="10" x2="21" y2="3" />
+                  <line x1="3" y1="21" x2="10" y2="14" />
+                </svg>
+              ) : (
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="15 3 21 3 21 9" />
+                  <polyline points="9 21 3 21 3 15" />
+                  <line x1="21" y1="3" x2="14" y2="10" />
+                  <line x1="3" y1="21" x2="10" y2="14" />
+                </svg>
+              )}
+            </button>
+          )}
+
           {/* Minimize / Expand Icon Button */}
           <button
             type="button"
-            onClick={() => setIsCollapsed((prev) => !prev)}
+            onClick={handleToggleCollapse}
             aria-label={isCollapsed ? "Expand panel" : "Collapse panel"}
             className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
           >
@@ -325,7 +468,11 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
               stroke="currentColor"
               strokeWidth="2"
             >
-              <polyline points="18 15 12 9 6 15" />
+              {isBottom ? (
+                <polyline points="18 15 12 9 6 15" />
+              ) : (
+                <polyline points="9 18 15 12 9 6" />
+              )}
             </svg>
           </button>
         </div>
@@ -364,6 +511,8 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
                 lastRunTimestamp={simulation.lastRunTimestamp}
                 canSimulate={simulation.canSimulate}
                 isSimulating={simulation.isSimulating}
+                configuredEngine={simulation.configuredEngine}
+                verification={simulation.latestResult?.verification}
                 onRerun={() => {
                   void simulation.runSimulation();
                 }}

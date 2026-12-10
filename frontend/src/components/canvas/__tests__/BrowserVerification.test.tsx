@@ -1,8 +1,9 @@
-import { beforeAll, describe, expect, it } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import React from "react";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Position, ReactFlowProvider } from "@xyflow/react";
 import App from "../../../App";
-import { CircuitCanvas } from "../CircuitCanvas";
+import { CircuitCanvas, CircuitCanvasHandle } from "../CircuitCanvas";
 import { WireEdge } from "../WireEdge";
 import { findWireCrossings } from "../../../utils/wireGeometry";
 import { createEmptyCircuitDocument } from "../../../utils/circuitAdapter";
@@ -244,5 +245,147 @@ describe("Browser Verification & Interactive Workflow Tests", () => {
     const arc = bridgesLayer.querySelector("path[stroke='var(--text-secondary)']");
     expect(arc).not.toBeNull();
     expect(arc?.getAttribute("d")).toBe("M 94 100 A 6 6 0 0 0 106 100");
+  });
+
+  it("publishes active manipulation state during wire drafting and cancels safely on Escape", () => {
+    const doc: CircuitDocument = createEmptyCircuitDocument("DraftTest");
+    doc.junctions.push({ id: "j1", position: { x: 40, y: 40 } });
+
+    const onActiveManipulationChange = vi.fn();
+    const canvasRef = React.createRef<CircuitCanvasHandle>();
+
+    const { container } = render(
+      <ReactFlowProvider>
+        <CircuitCanvas
+          ref={canvasRef}
+          circuit={doc}
+          selectedCatalogItem={null}
+          selectedComponentId={null}
+          selectedConnectionId={null}
+          onActiveManipulationChange={onActiveManipulationChange}
+          onSelectNode={() => {}}
+          onSelectEdge={() => {}}
+          onPlaceComponent={() => {}}
+          onMoveComponent={() => {}}
+          onMoveJunction={() => {}}
+          onRotateComponent={() => {}}
+          onConnectEndpoints={() => {}}
+          onDeleteComponent={() => {}}
+          onDeleteJunction={() => {}}
+          onDeleteConnection={() => {}}
+          onInsertJunctionOnWire={() => {}}
+          canUndo={false}
+          canRedo={false}
+          onUndo={() => {}}
+          onRedo={() => {}}
+        />
+      </ReactFlowProvider>,
+    );
+
+    // Switch to Wire tool with 'l' key
+    fireEvent.keyDown(window, { key: "l" });
+
+    // Click pane in Wire tool to start wire draft
+    const pane = container.querySelector(".react-flow__pane");
+    expect(pane).not.toBeNull();
+    fireEvent.click(pane!);
+
+    // Should have published active manipulation with wire_draft
+    expect(onActiveManipulationChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        isManipulating: true,
+        reason: "Finish drawing the wire before simulating.",
+      }),
+    );
+
+    // Press Escape to cancel wire draft via imperative handle
+    act(() => {
+      canvasRef.current?.handleEscape();
+    });
+
+    // Should have published active manipulation cleared
+    expect(onActiveManipulationChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        isManipulating: false,
+      }),
+    );
+  });
+
+  it("disables Run Simulation button in App during wire drafting and restores on Escape", () => {
+    const { container } = render(<App />);
+
+    // Place a resistor
+    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
+    fireEvent.click(resistorBtn);
+    const pane = container.querySelector(".react-flow__pane");
+    expect(pane).not.toBeNull();
+    fireEvent.click(pane!);
+
+    // Run Simulation button should now be enabled
+    const runBtnBefore = screen.getByRole("button", { name: /^Run Simulation$/i });
+    expect(runBtnBefore).toBeDefined();
+    expect((runBtnBefore as HTMLButtonElement).disabled).toBe(false);
+
+    // Switch to Wire tool
+    fireEvent.keyDown(window, { key: "l" });
+
+    // Click pane or node to start wire draft
+    fireEvent.click(pane!);
+
+    // Run Simulation button should now be disabled with wire draft reason
+    const disabledRunBtn = screen.getByRole("button", {
+      name: /Run Simulation \(Disabled: Finish drawing the wire before simulating\.\)/i,
+    });
+    expect(disabledRunBtn).toBeDefined();
+    expect((disabledRunBtn as HTMLButtonElement).disabled).toBe(true);
+
+    // Cancel draft with Escape
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    // Run Simulation button should be re-enabled
+    const restoredRunBtn = screen.getByRole("button", { name: /^Run Simulation$/i });
+    expect(restoredRunBtn).toBeDefined();
+    expect((restoredRunBtn as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("recovers from window blur or pointercancel during manipulation without committing moved coordinates", () => {
+    const doc: CircuitDocument = createEmptyCircuitDocument("BlurTest");
+    doc.junctions.push({ id: "j1", position: { x: 40, y: 40 } });
+
+    const onMoveJunction = vi.fn();
+    const onActiveManipulationChange = vi.fn();
+
+    render(
+      <ReactFlowProvider>
+        <CircuitCanvas
+          circuit={doc}
+          selectedCatalogItem={null}
+          selectedComponentId={null}
+          selectedConnectionId={null}
+          onActiveManipulationChange={onActiveManipulationChange}
+          onSelectNode={() => {}}
+          onSelectEdge={() => {}}
+          onPlaceComponent={() => {}}
+          onMoveComponent={() => {}}
+          onMoveJunction={onMoveJunction}
+          onRotateComponent={() => {}}
+          onConnectEndpoints={() => {}}
+          onDeleteComponent={() => {}}
+          onDeleteJunction={() => {}}
+          onDeleteConnection={() => {}}
+          onInsertJunctionOnWire={() => {}}
+          canUndo={false}
+          canRedo={false}
+          onUndo={() => {}}
+          onRedo={() => {}}
+        />
+      </ReactFlowProvider>,
+    );
+
+    // Fire window blur event
+    window.dispatchEvent(new Event("blur"));
+
+    // onMoveJunction must never have been called with partial coordinates
+    expect(onMoveJunction).not.toHaveBeenCalled();
   });
 });

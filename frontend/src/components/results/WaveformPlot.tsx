@@ -57,6 +57,37 @@ export const WaveformPlot: React.FC<WaveformPlotProps> = ({
     return traces.filter((t) => !hiddenTraceIds.has(t.id));
   }, [traces, hiddenTraceIds]);
 
+  // Compute summary metrics (min, max, pk-to-pk) directly on raw trace values
+  const traceMetrics = useMemo(() => {
+    return visibleTraces.map((trace) => {
+      let min: number | null = null;
+      let max: number | null = null;
+      let pkToPk: number | null = null;
+
+      for (let i = 0; i < trace.values.length; i++) {
+        const val = trace.values[i];
+        if (typeof val === "number" && !isNaN(val) && isFinite(val)) {
+          if (min === null || val < min) min = val;
+          if (max === null || val > max) max = val;
+        }
+      }
+
+      if (min !== null && max !== null) {
+        pkToPk = max - min;
+      }
+
+      return {
+        id: trace.id,
+        label: trace.label,
+        color: trace.color,
+        unit: trace.unit,
+        min,
+        max,
+        pkToPk,
+      };
+    });
+  }, [visibleTraces]);
+
   // Compute domains
   const { tMin, tMax, yMin, yMax } = useMemo(() => {
     if (!timePoints || timePoints.length === 0) {
@@ -425,6 +456,40 @@ export const WaveformPlot: React.FC<WaveformPlotProps> = ({
           )}
         </svg>
       </div>
+
+      {/* Transient Waveform Summary Metrics */}
+      {traceMetrics.length > 0 && (
+        <div
+          data-testid="waveform-metrics-strip"
+          className="flex flex-wrap items-center gap-3 px-3 py-2 bg-[var(--bg-main)]/60 border-t border-[var(--border-subtle)] text-[10px] font-mono"
+        >
+          <span className="font-sans font-semibold text-[var(--text-secondary)] uppercase tracking-wider text-[9px]">
+            Signal Metrics:
+          </span>
+          {traceMetrics.map((m) => (
+            <div
+              key={m.id}
+              data-testid={`trace-metrics-${m.id}`}
+              className="flex items-center gap-2 px-2 py-1 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)]"
+            >
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: m.color }}
+              />
+              <strong className="font-sans text-[var(--text-primary)]">{m.label}</strong>
+              <span>
+                Min: {m.min !== null ? formatEngineering(m.min, m.unit) : "—"}
+              </span>
+              <span>
+                Max: {m.max !== null ? formatEngineering(m.max, m.unit) : "—"}
+              </span>
+              <span>
+                Pk-Pk: {m.pkToPk !== null ? formatEngineering(m.pkToPk, m.unit) : "—"}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 };

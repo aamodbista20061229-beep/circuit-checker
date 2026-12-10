@@ -11,6 +11,7 @@ import type {
 import type { ComponentParameters, ComponentType } from "../types/workspace";
 import {
   applyDisplayParamsToComponent,
+  areFrequenciesEqual,
   createDefaultComponent,
   createEmptyCircuitDocument,
   generateEntityId,
@@ -19,8 +20,20 @@ import {
   snapComponentCenterForTerminals,
   splitWireAndAttachEndpoint,
   splitWireAtJunction,
+  toBackendType,
 } from "../utils/circuitAdapter";
 import { SCHEMATIC_GRID_SIZE } from "../utils/canvasGeometry";
+import {
+  detectRecommendedAnalysisMode,
+  synthesizeTransientTimeGrid,
+  isIntegerStepRatio,
+  type DetectedAnalysisMode,
+  type RecommendedSolverMode,
+  type ClassificationResult,
+} from "../utils/analysisClassifier";
+
+export type { DetectedAnalysisMode, RecommendedSolverMode, ClassificationResult };
+export type SelectedAnalysisMode = "auto" | "dc" | "ac" | "transient";
 
 export const MAX_HISTORY = 50;
 
@@ -58,6 +71,77 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
   const [selectedNodeIds, setSelectedNodeIds] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<ReadonlySet<string>>(() => new Set());
   const [clipboard, setClipboard] = useState<CircuitClipboard | null>(null);
+
+  // Analysis Mode & Classification State (UI State, not document undo/redo state)
+  const [selectedAnalysisMode, setSelectedAnalysisMode] = useState<SelectedAnalysisMode>("auto");
+
+  // Pure classification derived from present circuit document
+  const classification = useMemo<ClassificationResult>(
+    () => detectRecommendedAnalysisMode(history.present),
+    [history.present],
+  );
+
+  const detectedMode = classification.detectedMode;
+  const recommendedMode = classification.recommendedMode;
+
+  const effectiveMode = useMemo<BackendAnalysisMode>(() => {
+    if (selectedAnalysisMode === "auto") {
+      return recommendedMode ?? "dc";
+    }
+    return selectedAnalysisMode;
+  }, [selectedAnalysisMode, recommendedMode]);
+
+  const resetToAutoMode = useCallback(() => {
+    setSelectedAnalysisMode("auto");
+  }, []);
+
+  // Synchronized active circuit for consumer components
+  const activeCircuit = useMemo<CircuitDocument>(() => {
+    if (selectedAnalysisMode !== "auto") {
+      return history.present;
+    }
+    const baseAnalysis = history.present.analysis;
+    const resolvedMode = effectiveMode;
+    let resolvedAcFreq = baseAnalysis.ac_frequency_hz;
+    let resolvedTStop = baseAnalysis.t_stop_s;
+    let resolvedTStep = baseAnalysis.t_step_s;
+
+    if (
+      resolvedMode === "ac" &&
+      (resolvedAcFreq === null || !Number.isFinite(resolvedAcFreq) || resolvedAcFreq <= 0)
+    ) {
+      resolvedAcFreq = classification.commonFrequencyHz ?? 1000;
+    }
+    if (
+      resolvedMode === "transient" &&
+      (resolvedTStop === null ||
+        resolvedTStep === null ||
+        !isIntegerStepRatio(resolvedTStop, resolvedTStep))
+    ) {
+      resolvedTStop = classification.transientGrid.t_stop_s;
+      resolvedTStep = classification.transientGrid.t_step_s;
+    }
+
+    if (
+      baseAnalysis.mode === resolvedMode &&
+      baseAnalysis.ac_frequency_hz === resolvedAcFreq &&
+      baseAnalysis.t_stop_s === resolvedTStop &&
+      baseAnalysis.t_step_s === resolvedTStep
+    ) {
+      return history.present;
+    }
+
+    return {
+      ...history.present,
+      analysis: {
+        ...baseAnalysis,
+        mode: resolvedMode,
+        ac_frequency_hz: resolvedAcFreq,
+        t_stop_s: resolvedTStop,
+        t_step_s: resolvedTStep,
+      },
+    };
+  }, [history.present, selectedAnalysisMode, effectiveMode, classification]);
 
   // Derived exclusive accessors
   const selectedComponentId = useMemo(() => {
@@ -154,20 +238,31 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
       idOverride?: string,
       selectOnPlace = true,
       rotation = 0,
-    ) => {
-      let createdId = "";
+    ): string => {
+      const bType = toBackendType(catalogType);
+      const designator = nextUniqueDesignator(bType, history.present.components);
+      const createdId =
+        idOverride ??
+        `comp_${designator.toLowerCase()}_${Math.random().toString(36).slice(2, 7)}`;
+
       commit((doc) => {
-        const comp = createDefaultComponent(catalogType, position, doc.components, idOverride, rotation);
-        createdId = comp.id;
+        const comp = createDefaultComponent(
+          catalogType,
+          position,
+          doc.components,
+          createdId,
+          rotation,
+          doc.analysis,
+        );
         return { ...doc, components: [...doc.components, comp] };
       });
-      if (createdId && selectOnPlace) {
+      if (selectOnPlace) {
         setSelectedComponentId(createdId);
         setSelectedConnectionId(null);
       }
       return createdId;
     },
-    [commit, setSelectedComponentId, setSelectedConnectionId],
+    [commit, history.present.components, setSelectedComponentId, setSelectedConnectionId],
   );
 
   const moveComponent = useCallback(
@@ -224,12 +319,70 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
 
   const updateComponentParams = useCallback(
     (componentId: string, displayParams: ComponentParameters) => {
-      commit((doc) => ({
-        ...doc,
-        components: doc.components.map((c) =>
-          c.id === componentId ? applyDisplayParamsToComponent(c, displayParams) : c,
-        ),
-      }));
+      commit((doc) => {
+        const targetComp = doc.components.find((c) => c.id === componentId);
+        if (!targetComp) return doc;
+
+        const updatedComp = applyDisplayParamsToComponent(targetComp, displayParams);
+        const nextComponents = doc.components.map((c) =>
+          c.id === componentId ? updatedComp : c,
+        );
+
+        // If the updated component is an AC source, evaluate AC frequency synchronization
+        if (
+          updatedComp.type === "ac_voltage_source" ||
+          updatedComp.type === "ac_current_source"
+        ) {
+          const newPhysicalFreq = updatedComp.parameters.frequency;
+          const allAcSources = nextComponents.filter(
+            (c): c is typeof updatedComp =>
+              c.type === "ac_voltage_source" || c.type === "ac_current_source",
+          );
+
+          if (allAcSources.length === 1) {
+            // Exactly one AC source exists: synchronize analysis frequency if valid positive finite
+            if (
+              typeof newPhysicalFreq === "number" &&
+              Number.isFinite(newPhysicalFreq) &&
+              newPhysicalFreq > 0
+            ) {
+              return {
+                ...doc,
+                components: nextComponents,
+                analysis: {
+                  ...doc.analysis,
+                  ac_frequency_hz: newPhysicalFreq,
+                },
+              };
+            }
+          } else if (allAcSources.length > 1) {
+            // Multiple AC sources exist: check if all physical source frequencies match
+            const firstFreq = allAcSources[0].parameters.frequency;
+            const allMatch =
+              typeof firstFreq === "number" &&
+              Number.isFinite(firstFreq) &&
+              firstFreq > 0 &&
+              allAcSources.every((s) => areFrequenciesEqual(s.parameters.frequency, firstFreq));
+
+            if (allMatch) {
+              return {
+                ...doc,
+                components: nextComponents,
+                analysis: {
+                  ...doc.analysis,
+                  ac_frequency_hz: firstFreq,
+                },
+              };
+            }
+            // If they remain different, preserve existing analysis frequency and leave mismatch unresolved
+          }
+        }
+
+        return {
+          ...doc,
+          components: nextComponents,
+        };
+      });
     },
     [commit],
   );
@@ -527,11 +680,180 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
   );
 
   const setAnalysisMode = useCallback(
-    (mode: BackendAnalysisMode) => {
+    (mode: BackendAnalysisMode | SelectedAnalysisMode) => {
+      if (mode === "auto") {
+        setSelectedAnalysisMode("auto");
+        return;
+      }
+
+      setSelectedAnalysisMode(mode);
+
+      commit((doc) => {
+        if (mode === "dc") {
+          return {
+            ...doc,
+            analysis: {
+              ...doc.analysis,
+              mode: "dc",
+              ac_frequency_hz: null,
+              t_stop_s: doc.analysis.t_stop_s,
+              t_step_s: doc.analysis.t_step_s,
+            },
+          };
+        }
+
+        if (mode === "transient") {
+          const hasValidTransient =
+            typeof doc.analysis.t_stop_s === "number" &&
+            Number.isFinite(doc.analysis.t_stop_s) &&
+            doc.analysis.t_stop_s > 0 &&
+            typeof doc.analysis.t_step_s === "number" &&
+            Number.isFinite(doc.analysis.t_step_s) &&
+            doc.analysis.t_step_s > 0 &&
+            isIntegerStepRatio(doc.analysis.t_stop_s, doc.analysis.t_step_s);
+
+          const grid = hasValidTransient
+            ? { t_stop_s: doc.analysis.t_stop_s, t_step_s: doc.analysis.t_step_s }
+            : synthesizeTransientTimeGrid(doc);
+
+          return {
+            ...doc,
+            analysis: {
+              ...doc.analysis,
+              mode: "transient",
+              ac_frequency_hz: null,
+              t_stop_s: grid.t_stop_s,
+              t_step_s: grid.t_step_s,
+            },
+          };
+        }
+
+        // Entering AC mode:
+        // 1. Preserve existing analysis frequency if positive and finite
+        const existingFreq = doc.analysis.ac_frequency_hz;
+        let resolvedFreq: number;
+
+        if (
+          typeof existingFreq === "number" &&
+          Number.isFinite(existingFreq) &&
+          existingFreq > 0
+        ) {
+          resolvedFreq = existingFreq;
+        } else {
+          // 2. Adopt first valid positive finite physical AC source frequency
+          const acSources = doc.components.filter(
+            (c) => c.type === "ac_voltage_source" || c.type === "ac_current_source",
+          );
+          const firstValidSource = acSources.find((s) => {
+            const f = s.parameters.frequency;
+            return typeof f === "number" && Number.isFinite(f) && f > 0;
+          });
+
+          // 3. Fallback to 1000 Hz if none exists
+          resolvedFreq = firstValidSource ? firstValidSource.parameters.frequency : 1000;
+        }
+
+        // 4. Preserve physical parameters of all sources; never silently rewrite them
+        // 5. Preserve valid transient configuration
+        return {
+          ...doc,
+          analysis: {
+            ...doc.analysis,
+            mode: "ac",
+            ac_frequency_hz: resolvedFreq,
+            t_stop_s: doc.analysis.t_stop_s,
+            t_step_s: doc.analysis.t_step_s,
+          },
+        };
+      });
+    },
+    [commit],
+  );
+
+  const resetTransientTimeGrid = useCallback(() => {
+    commit((doc) => {
+      const recommended = synthesizeTransientTimeGrid(doc);
+      return {
+        ...doc,
+        analysis: {
+          ...doc.analysis,
+          t_stop_s: recommended.t_stop_s,
+          t_step_s: recommended.t_step_s,
+        },
+      };
+    });
+  }, [commit]);
+
+  const setTransientTimeGrid = useCallback(
+    (t_stop_s: number, t_step_s: number) => {
       commit((doc) => ({
         ...doc,
-        analysis: { ...doc.analysis, mode },
+        analysis: {
+          ...doc.analysis,
+          t_stop_s,
+          t_step_s,
+        },
       }));
+    },
+    [commit],
+  );
+
+  const snapTransientTimeGridToIntegerStep = useCallback(() => {
+    commit((doc) => {
+      const tStop = doc.analysis.t_stop_s;
+      const tStep = doc.analysis.t_step_s;
+      if (
+        typeof tStop !== "number" ||
+        typeof tStep !== "number" ||
+        !Number.isFinite(tStop) ||
+        !Number.isFinite(tStep) ||
+        tStop <= 0 ||
+        tStep <= 0 ||
+        tStep > tStop
+      ) {
+        return doc;
+      }
+      const numSteps = Math.max(1, Math.round(tStop / tStep));
+      const snappedStep = tStop / numSteps;
+      return {
+        ...doc,
+        analysis: {
+          ...doc.analysis,
+          t_step_s: snappedStep,
+        },
+      };
+    });
+  }, [commit]);
+
+  const setCommonAcFrequency = useCallback(
+    (frequency: number) => {
+      if (!Number.isFinite(frequency) || frequency <= 0) {
+        return;
+      }
+
+      commit((doc) => {
+        const nextComponents = doc.components.map((c) => {
+          if (c.type === "ac_voltage_source" || c.type === "ac_current_source") {
+            return {
+              ...c,
+              parameters: {
+                ...c.parameters,
+                frequency,
+              },
+            };
+          }
+          return c;
+        });
+
+        return {
+          ...doc,
+          components: nextComponents,
+          analysis: {
+            ...doc.analysis,
+            ac_frequency_hz: frequency,
+          },
+        };
+      });
     },
     [commit],
   );
@@ -715,7 +1037,7 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
   );
 
   return {
-    circuit: history.present,
+    circuit: activeCircuit,
     canUndo: history.past.length > 0,
     canRedo: history.future.length > 0,
     selectedNodeIds,
@@ -723,6 +1045,17 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
     selectedComponentId,
     selectedJunctionId,
     selectedConnectionId,
+    // Task 14D Phase 2:
+    selectedAnalysisMode,
+    setSelectedAnalysisMode,
+    resetToAutoMode,
+    detectedMode,
+    recommendedMode,
+    effectiveMode,
+    classification,
+    setTransientTimeGrid,
+    resetTransientTimeGrid,
+    snapTransientTimeGridToIntegerStep,
     setSelectedNodeIds,
     setSelectedEdgeIds,
     setSelectedComponentId,
@@ -751,5 +1084,6 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
     splitWireAndConnect,
     placeGroundAttached,
     setAnalysisMode,
+    setCommonAcFrequency,
   };
 }

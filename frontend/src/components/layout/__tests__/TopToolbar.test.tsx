@@ -278,4 +278,204 @@ describe("TopToolbar Simulation Controls (Task 14 Phase 3)", () => {
 
     expect(onModeChange).toHaveBeenCalledWith("AC");
   });
+
+  it("disables Run Simulation button and shows active manipulation reason", () => {
+    const onRun = vi.fn();
+    renderToolbar({
+      canSimulate: false,
+      isSimulating: false,
+      simulationDisabledReason: "Finish moving the selected element before simulating.",
+      onRunSimulation: onRun,
+    });
+
+    const runBtn = screen.getByRole("button", {
+      name: /Run Simulation \(Disabled: Finish moving the selected element before simulating\.\)/i,
+    });
+    expect(runBtn).toBeDefined();
+    expect((runBtn as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(runBtn);
+    expect(onRun).not.toHaveBeenCalled();
+
+    // Ctrl+Enter is ignored
+    fireEvent.keyDown(window, { key: "Enter", ctrlKey: true });
+    expect(onRun).not.toHaveBeenCalled();
+
+    // Meta+Enter (Cmd+Enter on macOS) is ignored
+    fireEvent.keyDown(window, { key: "Enter", metaKey: true });
+    expect(onRun).not.toHaveBeenCalled();
+  });
+
+  it("renders Components browser button and invokes onOpenComponentBrowser on click", () => {
+    const onOpen = vi.fn();
+    renderToolbar({
+      onOpenComponentBrowser: onOpen,
+      isManipulating: false,
+    });
+
+    const button = screen.getByTestId("toolbar-open-component-browser");
+    expect(button).toBeDefined();
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(button);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables Components browser button during active manipulation", () => {
+    const onOpen = vi.fn();
+    renderToolbar({
+      onOpenComponentBrowser: onOpen,
+      isManipulating: true,
+    });
+
+    const button = screen.getByTestId("toolbar-open-component-browser");
+    expect(button).toBeDefined();
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(button);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+});
+
+describe("TopToolbar AC Frequency Input (Task 14C Phase 3)", () => {
+  it("does not render AC frequency input when analysis mode is DC or Transient", () => {
+    const { rerender } = renderToolbar({ analysisMode: "DC" });
+    expect(screen.queryByTestId("toolbar-ac-frequency-input")).toBeNull();
+
+    rerender(
+      <ThemeProvider>
+        <TopToolbar
+          analysisMode="Transient"
+          onAnalysisModeChange={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+    expect(screen.queryByTestId("toolbar-ac-frequency-input")).toBeNull();
+  });
+
+  it("renders AC frequency input with formatted frequency when analysis mode is AC", () => {
+    renderToolbar({
+      analysisMode: "AC",
+      acFrequencyHz: 1000,
+    });
+
+    const input = screen.getByTestId("toolbar-ac-frequency-input") as HTMLInputElement;
+    expect(input).toBeDefined();
+    expect(input.value).toBe("1 kHz");
+  });
+
+  it("calls onAcFrequencyChange with parsed Hz when pressing Enter on valid input", () => {
+    const onFrequencyChange = vi.fn();
+    renderToolbar({
+      analysisMode: "AC",
+      acFrequencyHz: 1000,
+      onAcFrequencyChange: onFrequencyChange,
+    });
+
+    const input = screen.getByTestId("toolbar-ac-frequency-input") as HTMLInputElement;
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "500 Hz" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(onFrequencyChange).toHaveBeenCalledWith(500);
+    expect(input.value).toBe("500 Hz");
+  });
+
+  it("calls onAcFrequencyChange with parsed Hz on blur with SI prefixes", () => {
+    const onFrequencyChange = vi.fn();
+    renderToolbar({
+      analysisMode: "AC",
+      acFrequencyHz: 1000,
+      onAcFrequencyChange: onFrequencyChange,
+    });
+
+    const input = screen.getByTestId("toolbar-ac-frequency-input") as HTMLInputElement;
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "2.5 MHz" } });
+    fireEvent.blur(input);
+
+    expect(onFrequencyChange).toHaveBeenCalledWith(2500000);
+    expect(input.value).toBe("2.5 MHz");
+  });
+
+  it("rejects non-positive and invalid inputs without invoking onAcFrequencyChange", () => {
+    const onFrequencyChange = vi.fn();
+    renderToolbar({
+      analysisMode: "AC",
+      acFrequencyHz: 1000,
+      onAcFrequencyChange: onFrequencyChange,
+    });
+
+    const input = screen.getByTestId("toolbar-ac-frequency-input") as HTMLInputElement;
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "-100" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(onFrequencyChange).not.toHaveBeenCalled();
+
+    // On blur, reverts to previous valid value
+    fireEvent.blur(input);
+    expect(input.value).toBe("1 kHz");
+  });
+
+  it("reverts to previous frequency on Escape without calling onAcFrequencyChange", () => {
+    const onFrequencyChange = vi.fn();
+    renderToolbar({
+      analysisMode: "AC",
+      acFrequencyHz: 1000,
+      onAcFrequencyChange: onFrequencyChange,
+    });
+
+    const input = screen.getByTestId("toolbar-ac-frequency-input") as HTMLInputElement;
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "50000" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+
+    expect(onFrequencyChange).not.toHaveBeenCalled();
+    expect(input.value).toBe("1 kHz");
+  });
+
+  it("disables frequency input when isSimulating is true", () => {
+    renderToolbar({
+      analysisMode: "AC",
+      acFrequencyHz: 1000,
+      isSimulating: true,
+    });
+
+    const input = screen.getByTestId("toolbar-ac-frequency-input") as HTMLInputElement;
+    expect(input.disabled).toBe(true);
+  });
+
+  it("renders TransientGridControls when effectiveMode is transient", () => {
+    const onGridChange = vi.fn();
+    renderToolbar({
+      analysisMode: "Transient",
+      effectiveMode: "transient",
+      transientGrid: { t_stop_s: 0.01, t_step_s: 0.0001 },
+      onTransientGridChange: onGridChange,
+    });
+
+    const trigger = screen.getByTestId("transient-grid-trigger");
+    expect(trigger).toBeDefined();
+    expect(screen.getByText("10 ms / 100 µs")).toBeDefined();
+    expect(screen.getByText("100 pts")).toBeDefined();
+  });
+
+  it("renders recommendation banner when mixed sources detected and switches to Transient", () => {
+    const onModeChange = vi.fn();
+    renderToolbar({
+      analysisMode: "DC",
+      effectiveMode: "dc",
+      detectedMode: "mixed",
+      onAnalysisModeChange: onModeChange,
+    });
+
+    const banner = screen.getByTestId("toolbar-mode-recommendation-banner");
+    expect(banner).toBeDefined();
+    expect(screen.getByText("Mixed DC/AC sources detected.")).toBeDefined();
+
+    const switchBtn = screen.getByTestId("toolbar-switch-to-transient-btn");
+    fireEvent.click(switchBtn);
+    expect(onModeChange).toHaveBeenCalledWith("Transient");
+  });
 });

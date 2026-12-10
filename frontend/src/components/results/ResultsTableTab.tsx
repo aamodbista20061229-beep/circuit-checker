@@ -189,6 +189,51 @@ export const ResultsTableTab: React.FC<ResultsTableTabProps> = ({
             </tbody>
           </table>
         </div>
+
+        {/* DC Power Direction Policy & Presentation Tolerance Callout */}
+        <div
+          data-testid="dc-power-policy-callout"
+          className="p-3 bg-[var(--bg-main)]/60 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] flex flex-col gap-1.5"
+        >
+          <div className="flex items-center justify-between font-medium text-[var(--text-primary)]">
+            <span className="flex items-center gap-1.5">
+              <svg
+                className="w-3.5 h-3.5 text-sky-400 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="16" x2="12" y2="12" />
+                <line x1="12" y1="8" x2="12.01" y2="8" />
+              </svg>
+              <span>DC Power Direction Policy & Presentation Tolerance</span>
+            </span>
+            <span className="font-mono text-[10px] text-[var(--text-muted)]">
+              εP = max(10⁻¹⁵ W, 10⁻⁶ × P_scale) ={" "}
+              {formatEngineering(Math.max(1e-15, 1e-6 * pScale), "W")} (P_scale:{" "}
+              {formatEngineering(pScale, "W")})
+            </span>
+          </div>
+          <p className="text-[10px] text-[var(--text-muted)] leading-relaxed">
+            <strong>Presentation Tolerance:</strong> The &quot;Neutral&quot; classification
+            indicates that component active power satisfies |P| ≤ εP within the numerical
+            presentation tolerance. It does not denote that power is physically or
+            mathematically zero.
+          </p>
+          <p className="text-[10px] text-[var(--text-muted)] leading-relaxed">
+            <strong>Mixed-Power Limitation:</strong> Because P_scale is the maximum absolute
+            component power across the entire circuit, a physically meaningful low-power
+            component can fall below εP when another component has much higher power. For
+            example, in a circuit with a 100 kW power stage (P_scale = 100 kW gives εP =
+            0.1 W), a functioning 50 mW component will be classified as Neutral.
+          </p>
+          <p className="text-[10px] text-[var(--text-muted)] leading-relaxed italic">
+            The numerical backend power value displayed in the table remains authoritative
+            and unmodified, subject to the solver&apos;s numerical precision.
+          </p>
+        </div>
       </div>
     </div>
   );

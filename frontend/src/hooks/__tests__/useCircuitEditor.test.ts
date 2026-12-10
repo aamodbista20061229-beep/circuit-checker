@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import {
   applyDisplayParamsToComponent,
+  areFrequenciesEqual,
   componentToDisplayParams,
   createDefaultComponent,
   createEmptyCircuitDocument,
@@ -790,5 +791,535 @@ describe("Ctrl+C / Ctrl+V Clipboard Operations", () => {
     expect(secondGndComp).toBeDefined();
     expect(secondGndComp?.designator).toBe("GND2");
     expect(secondGndComp?.visual?.position).toEqual({ x: 100, y: 120 });
+  });
+
+  describe("Task 14C Phase 1: AC Source Defaults & Editor Frequency Lifecycle", () => {
+    it("initializes createEmptyCircuitDocument in valid DC mode with null AC and transient parameters", () => {
+      const doc = createEmptyCircuitDocument("Empty Test");
+      expect(doc.analysis.mode).toBe("dc");
+      expect(doc.analysis.ac_frequency_hz).toBeNull();
+      expect(doc.analysis.t_stop_s).toBeNull();
+      expect(doc.analysis.t_step_s).toBeNull();
+    });
+
+    it("defaults AC voltage source and AC current source physical frequency to 1000 Hz outside AC mode", () => {
+      const vac = createDefaultComponent("AC_VOLTAGE_SOURCE", { x: 0, y: 0 }, []);
+      const iac = createDefaultComponent("AC_CURRENT_SOURCE", { x: 0, y: 0 }, []);
+      expect(vac.type).toBe("ac_voltage_source");
+      expect(iac.type).toBe("ac_current_source");
+      if (vac.type === "ac_voltage_source") {
+        expect(vac.parameters.frequency).toBe(1000);
+      }
+      if (iac.type === "ac_current_source") {
+        expect(iac.parameters.frequency).toBe(1000);
+      }
+    });
+
+    it("correctly compares frequencies with unified relative/absolute tolerance helper", () => {
+      expect(areFrequenciesEqual(1000, 1000)).toBe(true);
+      expect(areFrequenciesEqual(1000, 1000.0000001)).toBe(true);
+      expect(areFrequenciesEqual(1000, 1001)).toBe(false);
+      expect(areFrequenciesEqual(1e6, 1e6 + 0.1)).toBe(true);
+      expect(areFrequenciesEqual(1e6, 1e6 + 2)).toBe(false);
+      expect(areFrequenciesEqual(NaN, 1000)).toBe(false);
+      expect(areFrequenciesEqual(Infinity, Infinity)).toBe(false);
+    });
+
+    it("inherits active AC analysis frequency when placing AC sources in AC mode", () => {
+      const { result } = renderHook(() => useCircuitEditor());
+
+      // Enter AC mode at 500 Hz
+      act(() => {
+        result.current.setAnalysisMode("ac");
+        result.current.setCommonAcFrequency(500);
+      });
+      expect(result.current.circuit.analysis.mode).toBe("ac");
+      expect(result.current.circuit.analysis.ac_frequency_hz).toBe(500);
+
+      // Place AC voltage source
+      act(() => {
+        result.current.placeComponent("AC_VOLTAGE_SOURCE", { x: 100, y: 100 });
+      });
+      const vac = result.current.circuit.components[0];
+      expect(vac?.type).toBe("ac_voltage_source");
+      if (vac?.type === "ac_voltage_source") {
+        expect(vac.parameters.frequency).toBe(500);
+      }
+
+      // Place AC current source afterward
+      act(() => {
+        result.current.placeComponent("AC_CURRENT_SOURCE", { x: 200, y: 100 });
+      });
+      const iac = result.current.circuit.components[1];
+      expect(iac?.type).toBe("ac_current_source");
+      if (iac?.type === "ac_current_source") {
+        expect(iac.parameters.frequency).toBe(500);
+      }
+
+      // Both sources and analysis must remain strictly synchronized at 500 Hz
+      expect(result.current.circuit.analysis.ac_frequency_hz).toBe(500);
+    });
+
+    it("places new AC sources at 1000 Hz when outside AC mode (e.g. DC mode)", () => {
+      const { result } = renderHook(() => useCircuitEditor());
+      expect(result.current.circuit.analysis.mode).toBe("dc");
+
+      let vacId = "";
+      act(() => {
+        vacId = result.current.placeComponent("AC_VOLTAGE_SOURCE", { x: 100, y: 100 });
+      });
+      const vac = result.current.circuit.components.find((c) => c.id === vacId);
+      if (vac?.type === "ac_voltage_source") {
+        expect(vac.parameters.frequency).toBe(1000);
+      }
+    });
+
+    it("adopts first valid physical AC source frequency when entering AC mode with no prior analysis frequency", () => {
+      const { result } = renderHook(() => useCircuitEditor());
+
+      // Place an AC voltage source in DC mode, customize its frequency to 250 Hz
+      let vacId = "";
+      act(() => {
+        vacId = result.current.placeComponent("AC_VOLTAGE_SOURCE", { x: 100, y: 100 });
+      });
+      act(() => {
+        result.current.updateComponentParams(vacId, {
+          value: 10,
+          unit: "V",
+          secondaryValue: 250,
+          secondaryUnit: "Hz",
+        });
+      });
+
+      // Switch to AC mode
+      act(() => {
+        result.current.setAnalysisMode("ac");
+      });
+
+      expect(result.current.circuit.analysis.mode).toBe("ac");
+      expect(result.current.circuit.analysis.ac_frequency_hz).toBe(250);
+      expect(result.current.circuit.analysis.t_stop_s).toBeNull();
+      expect(result.current.circuit.analysis.t_step_s).toBeNull();
+    });
+
+    it("falls back to 1000 Hz when entering AC mode with no AC sources", () => {
+      const { result } = renderHook(() => useCircuitEditor());
+      act(() => {
+        result.current.placeComponent("RESISTOR", { x: 100, y: 100 });
+        result.current.setAnalysisMode("ac");
+      });
+      expect(result.current.circuit.analysis.mode).toBe("ac");
+      expect(result.current.circuit.analysis.ac_frequency_hz).toBe(1000);
+    });
+
+    it("preserves physical parameters when entering AC mode with conflicting AC sources", () => {
+      const { result } = renderHook(() => useCircuitEditor());
+
+      let vacId = "";
+      let iacId = "";
+      act(() => {
+        vacId = result.current.placeComponent("AC_VOLTAGE_SOURCE", { x: 100, y: 100 });
+        iacId = result.current.placeComponent("AC_CURRENT_SOURCE", { x: 200, y: 100 });
+      });
+
+      // Set differing frequencies in DC mode
+      act(() => {
+        result.current.updateComponentParams(vacId, {
+          value: 5,
+          unit: "V",
+          secondaryValue: 300,
+          secondaryUnit: "Hz",
+        });
+        result.current.updateComponentParams(iacId, {
+          value: 0.02,
+          unit: "A",
+          secondaryValue: 700,
+          secondaryUnit: "Hz",
+        });
+      });
+
+      // Enter AC mode
+      act(() => {
+        result.current.setAnalysisMode("ac");
+      });
+
+      const vac = result.current.circuit.components.find((c) => c.id === vacId);
+      const iac = result.current.circuit.components.find((c) => c.id === iacId);
+      // Frequencies must not be silently rewritten
+      if (vac?.type === "ac_voltage_source") {
+        expect(vac.parameters.frequency).toBe(300);
+      }
+      if (iac?.type === "ac_current_source") {
+        expect(iac.parameters.frequency).toBe(700);
+      }
+      // Adopted first valid frequency (300)
+      expect(result.current.circuit.analysis.ac_frequency_hz).toBe(300);
+    });
+
+    it("preserves existing valid analysis frequency when entering AC mode even if sources conflict", () => {
+      const { result } = renderHook(() => useCircuitEditor());
+
+      act(() => {
+        result.current.setAnalysisMode("ac");
+        result.current.setCommonAcFrequency(450);
+      });
+      expect(result.current.circuit.analysis.ac_frequency_hz).toBe(450);
+
+      // Now place conflicting sources
+      let vacId = "";
+      let iacId = "";
+      act(() => {
+        vacId = result.current.placeComponent("AC_VOLTAGE_SOURCE", { x: 100, y: 100 });
+        iacId = result.current.placeComponent("AC_CURRENT_SOURCE", { x: 200, y: 100 });
+      });
+      act(() => {
+        result.current.updateComponentParams(vacId, {
+          value: 5,
+          unit: "V",
+          secondaryValue: 120,
+          secondaryUnit: "Hz",
+        });
+        result.current.updateComponentParams(iacId, {
+          value: 0.02,
+          unit: "A",
+          secondaryValue: 240,
+          secondaryUnit: "Hz",
+        });
+      });
+
+      // Switch to DC, then back to AC
+      act(() => {
+        result.current.setAnalysisMode("dc");
+      });
+      expect(result.current.circuit.analysis.ac_frequency_hz).toBeNull();
+
+      act(() => {
+        result.current.setAnalysisMode("ac");
+      });
+      // Existing was null in DC, so adopts first source (120)
+      expect(result.current.circuit.analysis.ac_frequency_hz).toBe(120);
+
+      // Manually set analysis frequency to 800
+      act(() => {
+        result.current.setAnalysisMode("ac");
+      });
+      // When re-entering AC while analysis frequency is already 120, it preserves 120
+      expect(result.current.circuit.analysis.ac_frequency_hz).toBe(120);
+    });
+
+    it("clears AC frequency and transient parameters on DC mode transition", () => {
+      const { result } = renderHook(() => useCircuitEditor());
+
+      act(() => {
+        result.current.setAnalysisMode("ac");
+        result.current.setCommonAcFrequency(600);
+      });
+      expect(result.current.circuit.analysis.ac_frequency_hz).toBe(600);
+
+      act(() => {
+        result.current.setAnalysisMode("dc");
+      });
+      expect(result.current.circuit.analysis.mode).toBe("dc");
+      expect(result.current.circuit.analysis.ac_frequency_hz).toBeNull();
+      expect(result.current.circuit.analysis.t_stop_s).toBeNull();
+      expect(result.current.circuit.analysis.t_step_s).toBeNull();
+    });
+
+    it("clears AC frequency on Transient mode transition without modifying transient grid", () => {
+      const { result } = renderHook(() => useCircuitEditor());
+
+      act(() => {
+        result.current.setAnalysisMode("ac");
+        result.current.setCommonAcFrequency(600);
+      });
+
+      act(() => {
+        result.current.setAnalysisMode("transient");
+      });
+      expect(result.current.circuit.analysis.mode).toBe("transient");
+      expect(result.current.circuit.analysis.ac_frequency_hz).toBeNull();
+    });
+
+    it("synchronizes analysis frequency when editing a sole AC source", () => {
+      const { result } = renderHook(() => useCircuitEditor());
+
+      let vacId = "";
+      act(() => {
+        result.current.setAnalysisMode("ac");
+      });
+      act(() => {
+        vacId = result.current.placeComponent("AC_VOLTAGE_SOURCE", { x: 100, y: 100 });
+      });
+
+      act(() => {
+        result.current.updateComponentParams(vacId, {
+          value: 12,
+          unit: "V",
+          secondaryValue: 400,
+          secondaryUnit: "Hz",
+        });
+      });
+
+      const vac = result.current.circuit.components.find((c) => c.id === vacId);
+      if (vac?.type === "ac_voltage_source") {
+        expect(vac.parameters.frequency).toBe(400);
+      }
+      expect(result.current.circuit.analysis.ac_frequency_hz).toBe(400);
+    });
+
+    it("does not mutate other AC sources when editing one of multiple sources", () => {
+      const { result } = renderHook(() => useCircuitEditor());
+
+      let vacId = "";
+      let iacId = "";
+      act(() => {
+        result.current.setAnalysisMode("ac");
+        vacId = result.current.placeComponent("AC_VOLTAGE_SOURCE", { x: 100, y: 100 });
+        iacId = result.current.placeComponent("AC_CURRENT_SOURCE", { x: 200, y: 100 });
+      });
+
+      // Edit vac to 1200 Hz
+      act(() => {
+        result.current.updateComponentParams(vacId, {
+          value: 5,
+          unit: "V",
+          secondaryValue: 1200,
+          secondaryUnit: "Hz",
+        });
+      });
+
+      const vac = result.current.circuit.components.find((c) => c.id === vacId);
+      const iac = result.current.circuit.components.find((c) => c.id === iacId);
+      if (vac?.type === "ac_voltage_source") {
+        expect(vac.parameters.frequency).toBe(1200);
+      }
+      // iac must remain untouched at 1000
+      if (iac?.type === "ac_current_source") {
+        expect(iac.parameters.frequency).toBe(1000);
+      }
+
+      // Now edit vac back to 1000 Hz -> all sources match again, so analysis synchronizes
+      act(() => {
+        result.current.updateComponentParams(vacId, {
+          value: 5,
+          unit: "V",
+          secondaryValue: 1000,
+          secondaryUnit: "Hz",
+        });
+      });
+      expect(result.current.circuit.analysis.ac_frequency_hz).toBe(1000);
+    });
+
+    it("atomically updates common frequency and all AC sources in one commit with single undo/redo", () => {
+      const { result } = renderHook(() => useCircuitEditor());
+
+      let vacId = "";
+      let iacId = "";
+      act(() => {
+        result.current.setAnalysisMode("ac");
+        vacId = result.current.placeComponent("AC_VOLTAGE_SOURCE", { x: 100, y: 100 });
+        iacId = result.current.placeComponent("AC_CURRENT_SOURCE", { x: 200, y: 100 });
+      });
+
+      // Individually set different frequencies
+      act(() => {
+        result.current.updateComponentParams(vacId, {
+          value: 5,
+          unit: "V",
+          secondaryValue: 200,
+          secondaryUnit: "Hz",
+        });
+        result.current.updateComponentParams(iacId, {
+          value: 0.01,
+          unit: "A",
+          secondaryValue: 300,
+          secondaryUnit: "Hz",
+        });
+      });
+
+      // Now perform atomic setCommonAcFrequency(1500)
+      act(() => {
+        result.current.setCommonAcFrequency(1500);
+      });
+
+      expect(result.current.circuit.analysis.ac_frequency_hz).toBe(1500);
+      const vac1500 = result.current.circuit.components.find((c) => c.id === vacId);
+      const iac1500 = result.current.circuit.components.find((c) => c.id === iacId);
+      if (vac1500?.type === "ac_voltage_source") {
+        expect(vac1500.parameters.frequency).toBe(1500);
+      }
+      if (iac1500?.type === "ac_current_source") {
+        expect(iac1500.parameters.frequency).toBe(1500);
+      }
+
+      // Exactly ONE undo restores the previous state
+      act(() => {
+        result.current.undo();
+      });
+
+      const vacUndone = result.current.circuit.components.find((c) => c.id === vacId);
+      const iacUndone = result.current.circuit.components.find((c) => c.id === iacId);
+      if (vacUndone?.type === "ac_voltage_source") {
+        expect(vacUndone.parameters.frequency).toBe(200);
+      }
+      if (iacUndone?.type === "ac_current_source") {
+        expect(iacUndone.parameters.frequency).toBe(300);
+      }
+
+      // Redo restores synchronized 1500 Hz
+      act(() => {
+        result.current.redo();
+      });
+      expect(result.current.circuit.analysis.ac_frequency_hz).toBe(1500);
+      const vacRedone = result.current.circuit.components.find((c) => c.id === vacId);
+      const iacRedone = result.current.circuit.components.find((c) => c.id === iacId);
+      if (vacRedone?.type === "ac_voltage_source") {
+        expect(vacRedone.parameters.frequency).toBe(1500);
+      }
+      if (iacRedone?.type === "ac_current_source") {
+        expect(iacRedone.parameters.frequency).toBe(1500);
+      }
+    });
+  });
+
+  describe("Task 14D Phase 2: Editor State & Configuration Lifecycle", () => {
+    it("initializes with selectedAnalysisMode = auto and derives effectiveMode from classifier", () => {
+      const { result } = renderHook(() => useCircuitEditor());
+      expect(result.current.selectedAnalysisMode).toBe("auto");
+      expect(result.current.detectedMode).toBe("passive_zero");
+      expect(result.current.recommendedMode).toBe("dc");
+      expect(result.current.effectiveMode).toBe("dc");
+
+      // Place single AC source: classifier changes recommendation to AC, effectiveMode updates to AC
+      act(() => {
+        result.current.placeComponent("AC_VOLTAGE_SOURCE", { x: 100, y: 100 });
+      });
+      expect(result.current.selectedAnalysisMode).toBe("auto");
+      expect(result.current.detectedMode).toBe("ac");
+      expect(result.current.recommendedMode).toBe("ac");
+      expect(result.current.effectiveMode).toBe("ac");
+
+      // Place DC source: circuit becomes mixed, classifier recommends transient, effectiveMode updates to transient
+      act(() => {
+        result.current.placeComponent("DC_VOLTAGE_SOURCE", { x: 200, y: 100 });
+      });
+      expect(result.current.selectedAnalysisMode).toBe("auto");
+      expect(result.current.detectedMode).toBe("mixed");
+      expect(result.current.recommendedMode).toBe("transient");
+      expect(result.current.effectiveMode).toBe("transient");
+    });
+
+    it("locks to manual mode and persists across canvas additions, deletions, and edits", () => {
+      const { result } = renderHook(() => useCircuitEditor());
+      act(() => {
+        result.current.setAnalysisMode("dc");
+      });
+      expect(result.current.selectedAnalysisMode).toBe("dc");
+      expect(result.current.effectiveMode).toBe("dc");
+
+      // Add AC source while locked in manual DC
+      act(() => {
+        result.current.placeComponent("AC_VOLTAGE_SOURCE", { x: 100, y: 100 });
+      });
+      // Detected is mixed/ac, but manual override persists
+      expect(result.current.selectedAnalysisMode).toBe("dc");
+      expect(result.current.effectiveMode).toBe("dc");
+
+      // Reset to Auto
+      act(() => {
+        result.current.resetToAutoMode();
+      });
+      expect(result.current.selectedAnalysisMode).toBe("auto");
+      expect(result.current.effectiveMode).toBe("ac");
+    });
+
+    it("preserves selectedAnalysisMode across document undo/redo operations", () => {
+      const { result } = renderHook(() => useCircuitEditor());
+      act(() => {
+        result.current.placeComponent("RESISTOR", { x: 100, y: 100 });
+      });
+      act(() => {
+        result.current.setAnalysisMode("transient");
+      });
+      expect(result.current.selectedAnalysisMode).toBe("transient");
+
+      // Undo component placement
+      act(() => {
+        result.current.undo();
+      });
+      // UI state must NOT be reverted by document undo
+      expect(result.current.selectedAnalysisMode).toBe("transient");
+
+      // Redo
+      act(() => {
+        result.current.redo();
+      });
+      expect(result.current.selectedAnalysisMode).toBe("transient");
+    });
+
+    it("preserves valid transient configuration across mode transitions and supports undo/redo", () => {
+      const { result } = renderHook(() => useCircuitEditor());
+
+      // Enter transient mode; generates baseline settings
+      act(() => {
+        result.current.setAnalysisMode("transient");
+      });
+      expect(result.current.circuit.analysis.t_stop_s).toBe(0.01);
+      expect(result.current.circuit.analysis.t_step_s).toBe(0.0001);
+
+      // User manually customizes grid
+      act(() => {
+        result.current.setTransientTimeGrid(0.05, 0.0005);
+      });
+      expect(result.current.circuit.analysis.t_stop_s).toBe(0.05);
+      expect(result.current.circuit.analysis.t_step_s).toBe(0.0005);
+
+      // Switch to DC: custom transient grid is preserved, not destroyed
+      act(() => {
+        result.current.setAnalysisMode("dc");
+      });
+      expect(result.current.circuit.analysis.mode).toBe("dc");
+      expect(result.current.circuit.analysis.t_stop_s).toBe(0.05);
+      expect(result.current.circuit.analysis.t_step_s).toBe(0.0005);
+
+      // Switch back to Transient: previous custom values remain intact
+      act(() => {
+        result.current.setAnalysisMode("transient");
+      });
+      expect(result.current.circuit.analysis.t_stop_s).toBe(0.05);
+      expect(result.current.circuit.analysis.t_step_s).toBe(0.0005);
+
+      // Explicit Reset to Recommended Grid
+      act(() => {
+        result.current.resetTransientTimeGrid();
+      });
+      expect(result.current.circuit.analysis.t_stop_s).toBe(0.01);
+      expect(result.current.circuit.analysis.t_step_s).toBe(0.0001);
+
+      // Undo restores custom grid
+      act(() => {
+        result.current.undo();
+      });
+      expect(result.current.circuit.analysis.t_stop_s).toBe(0.05);
+      expect(result.current.circuit.analysis.t_step_s).toBe(0.0005);
+    });
+
+    it("snaps non-integer transient grid to nearest valid integer step ratio", () => {
+      const { result } = renderHook(() => useCircuitEditor());
+      // Set non-integer ratio: 10.0 / 3.0 = 3.33333333 steps
+      act(() => {
+        result.current.setTransientTimeGrid(10.0, 3.0);
+      });
+      expect(result.current.circuit.analysis.t_stop_s).toBe(10.0);
+      expect(result.current.circuit.analysis.t_step_s).toBe(3.0);
+
+      act(() => {
+        result.current.snapTransientTimeGridToIntegerStep();
+      });
+      // 10 / 3 round is 3 steps -> 10 / 3 = 3.3333333333333335
+      expect(result.current.circuit.analysis.t_stop_s).toBe(10.0);
+      const snapped = result.current.circuit.analysis.t_step_s!;
+      expect(10.0 / snapped).toBeCloseTo(3, 10);
+    });
   });
 });

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ComponentCatalogItem, ComponentParameters } from "../../types/workspace";
 import { SchematicSymbol } from "../symbols/SchematicSymbols";
 import { Tooltip } from "../ui/Tooltip";
@@ -33,6 +33,7 @@ export const ComponentPropertiesPanel: React.FC<ComponentPropertiesPanelProps> =
     initialParams.phase !== undefined ? String(initialParams.phase) : "0"
   );
   const [validationError, setValidationError] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   // Sync local state when active component or stored params change
   useEffect(() => {
@@ -45,19 +46,24 @@ export const ComponentPropertiesPanel: React.FC<ComponentPropertiesPanelProps> =
     setValidationError(null);
   }, [component, currentParams]);
 
-  // Allow Escape key to close properties when no text input is actively focused
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
-        if (activeTag !== "INPUT" && activeTag !== "SELECT") {
-          onClose();
-        }
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  const handlePanelKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Escape") return;
+
+    const target = e.target as HTMLElement | null;
+    const isInput = target?.tagName === "INPUT" || target?.tagName === "SELECT";
+
+    if (isInput) {
+      e.preventDefault();
+      e.stopPropagation();
+      target?.blur();
+      panelRef.current?.focus();
+      return;
+    }
+
+    e.preventDefault();
+    e.stopPropagation();
+    onClose();
+  };
 
   const unitOptions: Record<string, string[]> = {
     RESISTOR: ["Ω", "kΩ", "MΩ"],
@@ -181,12 +187,15 @@ export const ComponentPropertiesPanel: React.FC<ComponentPropertiesPanelProps> =
 
   return (
     <div
+      ref={panelRef}
+      tabIndex={-1}
       role="region"
       aria-label="Component Properties"
+      onKeyDown={handlePanelKeyDown}
       className="
-        absolute z-20 cb-panel select-none overflow-y-auto
-        sm:top-4 sm:right-4 sm:w-[276px] md:w-[300px] sm:max-h-[calc(100vh-156px)]
-        max-sm:bottom-16 max-sm:left-4 max-sm:right-4 max-sm:w-auto max-sm:max-h-[42vh]
+        absolute z-20 cb-panel select-none overflow-y-auto outline-none
+        top-4 right-4 w-[276px] md:w-[300px]
+        max-w-[calc(100% - 2rem)] max-h-[min(380px,calc(100% - 2rem))]
       "
     >
       {/* Panel Header */}

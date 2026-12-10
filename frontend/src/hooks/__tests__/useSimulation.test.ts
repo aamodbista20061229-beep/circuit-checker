@@ -1023,4 +1023,394 @@ describe("useSimulation hook (Task 14 Phase 4)", () => {
     expect(validateCircuit).not.toHaveBeenCalled();
     expect(simulateCircuit).not.toHaveBeenCalled();
   });
+
+  // 25. Active canvas manipulation preliminary eligibility gate
+  it("disables canSimulate and provides manipulationReason when isManipulating is true", () => {
+    const circuit = createMockCircuit();
+    const { result, rerender } = renderHook(
+      (props: { isManipulating: boolean; manipulationReason?: string }) =>
+        useSimulation({
+          circuit,
+          isManipulating: props.isManipulating,
+          manipulationReason: props.manipulationReason,
+        }),
+      {
+        initialProps: {
+          isManipulating: true,
+          manipulationReason: "Finish moving the selected element before simulating.",
+        },
+      },
+    );
+
+    expect(result.current.canSimulate).toBe(false);
+    expect(result.current.disabledReason).toBe(
+      "Finish moving the selected element before simulating.",
+    );
+
+    // Rerender with wire draft reason
+    rerender({
+      isManipulating: true,
+      manipulationReason: "Finish drawing the wire before simulating.",
+    });
+
+    expect(result.current.canSimulate).toBe(false);
+    expect(result.current.disabledReason).toBe(
+      "Finish drawing the wire before simulating.",
+    );
+  });
+
+  // 26. Active canvas manipulation synchronous pre-flight gate in runSimulation
+  it("blocks runSimulation synchronously when isManipulating is true and dispatches 0 network requests", async () => {
+    const circuit = createMockCircuit();
+    const onError = vi.fn();
+    const { result } = renderHook(() =>
+      useSimulation({
+        circuit,
+        isManipulating: true,
+        manipulationReason: "Finish moving the selected element before simulating.",
+        onError,
+      }),
+    );
+
+    let simResult: SimulationResponse | null = null;
+    await act(async () => {
+      simResult = await result.current.runSimulation();
+    });
+
+    expect(simResult).toBeNull();
+    expect(result.current.status).toBe("error");
+    expect(result.current.error?.code).toBe("ACTIVE_MANIPULATION");
+    expect(result.current.errorMessage).toBe(
+      "Finish moving the selected element before simulating.",
+    );
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "ACTIVE_MANIPULATION",
+        message: "Finish moving the selected element before simulating.",
+      }),
+    );
+    expect(validateCircuit).not.toHaveBeenCalled();
+    expect(simulateCircuit).not.toHaveBeenCalled();
+  });
+
+  // 27. Transitioning isManipulating from true to false restores simulation eligibility
+  it("restores simulation eligibility when manipulation finishes", async () => {
+    vi.mocked(validateCircuit).mockResolvedValue(createMockValidationSuccess());
+    vi.mocked(simulateCircuit).mockResolvedValue(createMockSimulationSuccess());
+
+    const circuit = createMockCircuit();
+    const { result, rerender } = renderHook(
+      (props: { isManipulating: boolean }) =>
+        useSimulation({
+          circuit,
+          isManipulating: props.isManipulating,
+        }),
+      {
+        initialProps: { isManipulating: true },
+      },
+    );
+
+    expect(result.current.canSimulate).toBe(false);
+
+    // End manipulation
+    rerender({ isManipulating: false });
+
+    expect(result.current.canSimulate).toBe(true);
+    expect(result.current.disabledReason).toBeUndefined();
+
+    // Now simulation runs normally
+    await act(async () => {
+      const res = await result.current.runSimulation();
+      expect(res).not.toBeNull();
+    });
+
+    expect(result.current.status).toBe("success");
+    expect(validateCircuit).toHaveBeenCalledTimes(1);
+    expect(simulateCircuit).toHaveBeenCalledTimes(1);
+  });
+
+  // 28. Active manipulation takes precedence over unroutable connections in UI eligibility
+  it("displays active manipulation reason over unroutable connections while manipulating", () => {
+    const circuit = createMockCircuit();
+    const unroutableConnectionIds = new Set(["w_unroutable"]);
+    const { result } = renderHook(() =>
+      useSimulation({
+        circuit,
+        unroutableConnectionIds,
+        isManipulating: true,
+        manipulationReason: "Finish moving the selected element before simulating.",
+      }),
+    );
+
+    expect(result.current.canSimulate).toBe(false);
+    expect(result.current.disabledReason).toBe(
+      "Finish moving the selected element before simulating.",
+    );
+  });
+
+  // 29. Unroutable connections still block simulation after manipulation ends
+  it("falls back to blocking unroutable connections when manipulation ends", () => {
+    const circuit = createMockCircuit();
+    const unroutableConnectionIds = new Set(["w_unroutable"]);
+    const { result, rerender } = renderHook(
+      (props: { isManipulating: boolean }) =>
+        useSimulation({
+          circuit,
+          unroutableConnectionIds,
+          isManipulating: props.isManipulating,
+          manipulationReason: "Finish moving the selected element before simulating.",
+        }),
+      {
+        initialProps: { isManipulating: true },
+      },
+    );
+
+    expect(result.current.canSimulate).toBe(false);
+    expect(result.current.disabledReason).toBe(
+      "Finish moving the selected element before simulating.",
+    );
+
+    // Release drag/manipulation
+    rerender({ isManipulating: false });
+
+    expect(result.current.canSimulate).toBe(false);
+    expect(result.current.disabledReason).toContain(
+      "Cannot simulate: wire connection(s) cannot be routed without obstacle collision (w_unroutable)",
+    );
+  });
+
+  // Task 14C Phase 2: AC Preflight Validation Gating Tests
+  describe("Task 14C Phase 2: AC Preflight Validation Gating", () => {
+    function createMockAcCircuit(
+      analysisFreq: number | null = 1000,
+      sourceFreqs: number[] = [1000],
+    ): CircuitDocument {
+      const components: CircuitDocument["components"] = sourceFreqs.map((freq, idx) => ({
+        id: `VAC${idx + 1}`,
+        designator: `V${idx + 1}`,
+        type: "ac_voltage_source",
+        parameters: { amplitude: 5, frequency: freq, phase_deg: 0, dc_offset: 0 },
+        terminals: [
+          { id: `VAC${idx + 1}_1`, name: "pos", order: 0 },
+          { id: `VAC${idx + 1}_2`, name: "neg", order: 1 },
+        ],
+        visual: { position: { x: 100 * (idx + 1), y: 100 }, rotation: 0, label_visible: true },
+      }));
+
+      components.push({
+        id: "GND1",
+        designator: "GND1",
+        type: "ground",
+        parameters: {},
+        terminals: [{ id: "g", name: "gnd", order: 0 }],
+        visual: { position: { x: 100, y: 200 }, rotation: 0, label_visible: true },
+      });
+
+      return {
+        schema_version: "1.0",
+        circuit_id: "test_ac_circuit",
+        metadata: { name: "AC Test Circuit", description: null },
+        components,
+        connections: [],
+        junctions: [],
+        analysis: {
+          mode: "ac",
+          ac_frequency_hz: analysisFreq,
+          t_stop_s: null,
+          t_step_s: null,
+        },
+      };
+    }
+
+    it("30. rejects missing or null AC analysis frequency before calling simulateCircuit", async () => {
+      vi.mocked(validateCircuit).mockResolvedValue(createMockValidationSuccess());
+      const circuit = createMockAcCircuit(null, [1000]);
+      const onError = vi.fn();
+      const { result } = renderHook(() => useSimulation({ circuit, onError }));
+
+      let simResult: SimulationResponse | null = null;
+      await act(async () => {
+        simResult = await result.current.runSimulation();
+      });
+
+      expect(simResult).toBeNull();
+      expect(result.current.status).toBe("error");
+      expect(result.current.error?.code).toBe("INVALID_AC_ANALYSIS_FREQUENCY");
+      expect(result.current.error?.statusCode).toBe(0); // Not misrepresenting as HTTP 422
+      expect(validateCircuit).toHaveBeenCalledTimes(1);
+      expect(simulateCircuit).not.toHaveBeenCalled();
+      expect(onError).toHaveBeenCalledWith(
+        expect.objectContaining({ code: "INVALID_AC_ANALYSIS_FREQUENCY" }),
+      );
+    });
+
+    it("31. rejects zero, negative, NaN, and infinite AC analysis frequencies", async () => {
+      vi.mocked(validateCircuit).mockResolvedValue(createMockValidationSuccess());
+
+      for (const invalidFreq of [0, -50, NaN, Infinity, -Infinity]) {
+        vi.clearAllMocks();
+        vi.mocked(validateCircuit).mockResolvedValue(createMockValidationSuccess());
+
+        const circuit = createMockAcCircuit(invalidFreq, [1000]);
+        const { result } = renderHook(() => useSimulation({ circuit }));
+
+        let simResult: SimulationResponse | null = null;
+        await act(async () => {
+          simResult = await result.current.runSimulation();
+        });
+
+        expect(simResult).toBeNull();
+        expect(result.current.error?.code).toBe("INVALID_AC_ANALYSIS_FREQUENCY");
+        expect(validateCircuit).toHaveBeenCalledTimes(1);
+        expect(simulateCircuit).not.toHaveBeenCalled();
+      }
+    });
+
+    it("32. rejects invalid or non-positive physical AC source frequencies", async () => {
+      vi.mocked(validateCircuit).mockResolvedValue(createMockValidationSuccess());
+      const circuit = createMockAcCircuit(1000, [0]); // Source frequency is 0
+      const onError = vi.fn();
+      const { result } = renderHook(() => useSimulation({ circuit, onError }));
+
+      let simResult: SimulationResponse | null = null;
+      await act(async () => {
+        simResult = await result.current.runSimulation();
+      });
+
+      expect(simResult).toBeNull();
+      expect(result.current.status).toBe("error");
+      expect(result.current.error?.code).toBe("INVALID_AC_SOURCE_PARAMETER");
+      expect(result.current.error?.statusCode).toBe(0);
+      expect(validateCircuit).toHaveBeenCalledTimes(1);
+      expect(simulateCircuit).not.toHaveBeenCalled();
+    });
+
+    it("33. rejects multi-frequency AC sources beyond approved tolerance with AC_FREQUENCY_MISMATCH", async () => {
+      vi.mocked(validateCircuit).mockResolvedValue(createMockValidationSuccess());
+      // Conflicting sources: 1000 Hz and 50 Hz
+      const circuit = createMockAcCircuit(1000, [1000, 50]);
+      const onError = vi.fn();
+      const { result } = renderHook(() => useSimulation({ circuit, onError }));
+
+      let simResult: SimulationResponse | null = null;
+      await act(async () => {
+        simResult = await result.current.runSimulation();
+      });
+
+      expect(simResult).toBeNull();
+      expect(result.current.status).toBe("error");
+      expect(result.current.error?.code).toBe("AC_FREQUENCY_MISMATCH");
+      expect(result.current.error?.statusCode).toBe(0);
+      expect(result.current.errorMessage).toContain("multi-frequency");
+      expect(validateCircuit).toHaveBeenCalledTimes(1);
+      expect(simulateCircuit).not.toHaveBeenCalled();
+      expect(onError).toHaveBeenCalledWith(
+        expect.objectContaining({ code: "AC_FREQUENCY_MISMATCH" }),
+      );
+    });
+
+    it("34. accepts multi-frequency AC sources within tolerance and dispatches simulation", async () => {
+      vi.mocked(validateCircuit).mockResolvedValue(createMockValidationSuccess());
+      vi.mocked(simulateCircuit).mockResolvedValue(createMockSimulationSuccess());
+
+      // Sources within relative/absolute tolerance (1000 Hz and 1000.0000001 Hz)
+      const circuit = createMockAcCircuit(1000, [1000, 1000.0000001]);
+      const { result } = renderHook(() => useSimulation({ circuit }));
+
+      let simResult: SimulationResponse | null = null;
+      await act(async () => {
+        simResult = await result.current.runSimulation();
+      });
+
+      expect(simResult).not.toBeNull();
+      expect(result.current.status).toBe("success");
+      expect(validateCircuit).toHaveBeenCalledTimes(1);
+      expect(simulateCircuit).toHaveBeenCalledTimes(1);
+    });
+
+    it("35. allows simulation to proceed when backend validation returns warnings and preserves them in state", async () => {
+      const warningResponse: ValidationResponse = {
+        circuit_id: "test-circuit-warning",
+        is_valid: true,
+        readiness: { dc: true, ac: true, transient: false },
+        diagnostics: [
+          {
+            code: "FLOATING_JUNCTION",
+            message: "Unconnected junction detected.",
+            severity: "warning",
+            component_ids: [],
+            node_ids: [],
+          },
+        ],
+      };
+      vi.mocked(validateCircuit).mockResolvedValue(warningResponse);
+      vi.mocked(simulateCircuit).mockResolvedValue(createMockSimulationSuccess());
+
+      const circuit = createMockAcCircuit(1000, [1000]);
+      const { result } = renderHook(() => useSimulation({ circuit }));
+
+      let simResult: SimulationResponse | null = null;
+      await act(async () => {
+        simResult = await result.current.runSimulation();
+      });
+
+      expect(simResult).not.toBeNull();
+      expect(result.current.status).toBe("success");
+      expect(result.current.validation).toEqual(warningResponse);
+      expect(validateCircuit).toHaveBeenCalledTimes(1);
+      expect(simulateCircuit).toHaveBeenCalledTimes(1);
+    });
+
+    it("36. blocks simulation when backend validation returns blocking error before AC preflight", async () => {
+      const errorResponse: ValidationResponse = {
+        circuit_id: "test-circuit-error",
+        is_valid: false,
+        readiness: { dc: false, ac: false, transient: false },
+        diagnostics: [
+          {
+            code: "NO_GROUND",
+            message: "Circuit must contain a reference ground.",
+            severity: "error",
+            component_ids: [],
+            node_ids: [],
+          },
+        ],
+      };
+      vi.mocked(validateCircuit).mockResolvedValue(errorResponse);
+
+      // Circuit with both backend error (NO_GROUND) and AC preflight issue (null freq)
+      const circuit = createMockAcCircuit(null, [1000]);
+      const { result } = renderHook(() => useSimulation({ circuit }));
+
+      let simResult: SimulationResponse | null = null;
+      await act(async () => {
+        simResult = await result.current.runSimulation();
+      });
+
+      expect(simResult).toBeNull();
+      expect(result.current.status).toBe("error");
+      expect(result.current.error?.code).toBe("NO_GROUND");
+      expect(validateCircuit).toHaveBeenCalledTimes(1);
+      expect(simulateCircuit).not.toHaveBeenCalled();
+    });
+
+    it("37. dispatches DC and Transient simulations without AC-specific preflight blocks", async () => {
+      vi.mocked(validateCircuit).mockResolvedValue(createMockValidationSuccess());
+      vi.mocked(simulateCircuit).mockResolvedValue(createMockSimulationSuccess());
+
+      // DC circuit with no ac_frequency_hz
+      const dcCircuit = createMockCircuit();
+      const { result } = renderHook(() => useSimulation({ circuit: dcCircuit }));
+
+      let simResult: SimulationResponse | null = null;
+      await act(async () => {
+        simResult = await result.current.runSimulation();
+      });
+
+      expect(simResult).not.toBeNull();
+      expect(result.current.status).toBe("success");
+      expect(validateCircuit).toHaveBeenCalledTimes(1);
+      expect(simulateCircuit).toHaveBeenCalledTimes(1);
+    });
+  });
 });
