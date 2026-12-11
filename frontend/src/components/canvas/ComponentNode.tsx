@@ -4,6 +4,7 @@ import type { CircuitComponent } from "../../types/circuit";
 import { getComponentDimensions, getTerminalOffsets, toCatalogType } from "../../utils/circuitAdapter";
 import type { Position as Point } from "../../types/circuit";
 import { SchematicSymbol } from "../symbols/SchematicSymbols";
+import { MathFormattedText } from "../../utils/mathTypography";
 
 type HandleSide = "left" | "right" | "top" | "bottom";
 
@@ -131,7 +132,9 @@ export const ComponentNode: React.FC<NodeProps> = ({ id, data, selected, draggin
                   : { top: "100%", marginTop: 4, left: "50%", transform: "translateX(-50%)" }),
           }}
         >
-          {component.designator}
+          <span data-testid="component-node-designator">
+            <MathFormattedText text={component.designator} />
+          </span>
         </span>
       )}
     </div>

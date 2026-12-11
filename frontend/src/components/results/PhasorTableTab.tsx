@@ -10,6 +10,7 @@ import {
   formatPhasorRect,
   normalizePhaseDeg,
 } from "./unitFormatting";
+import { MathFormattedText } from "../../utils/mathTypography";
 
 export interface PhasorTableTabProps {
   snapshot: MeasurementSnapshot | null;
@@ -62,30 +63,30 @@ export const PhasorTableTab: React.FC<PhasorTableTabProps> = ({
   return (
     <div
       data-testid="phasor-table-tab"
-      className="flex flex-col gap-4 p-4 h-full overflow-y-auto text-xs"
+      className="flex flex-col gap-2.5 p-2.5 h-full overflow-y-auto text-xs"
     >
       {/* AC Frequency Header */}
-      <div className="flex items-center justify-between px-3 py-2 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px]">
+      <div className="flex items-center justify-between px-2.5 py-1.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10.5px]">
         <div className="flex items-center gap-4">
           <span className="text-[var(--text-secondary)]">
-            Frequency (f):{" "}
+            Frequency (<span className="italic font-serif">f</span>):{" "}
             <strong className="text-[var(--text-primary)] font-mono">
               {formatEngineering(frequencyHz, "Hz")}
             </strong>
           </span>
           <span className="text-[var(--text-secondary)]">
-            Angular Velocity (ω):{" "}
+            Angular Velocity (<span className="italic font-serif">ω</span>):{" "}
             <strong className="text-[var(--text-primary)] font-mono">
               {formatEngineering(omegaRadS, "rad/s")}
             </strong>
           </span>
         </div>
         <span className="text-[10px] text-[var(--text-muted)]">
-          Phasors: Peak Amplitude & RMS (|V| / √2) • S = P + jQ (Passive Sign Convention)
+          Phasors: Peak Amplitude & RMS (|V| / √2) • <span className="italic font-serif">S</span> = <span className="italic font-serif">P</span> + <span className="italic font-serif">jQ</span> (Passive Sign Convention)
         </span>
       </div>
 
-      <div className="flex flex-col md:flex-row gap-4 flex-1 min-h-0">
+      <div className="flex flex-col md:flex-row gap-2.5 flex-1 min-h-0">
         {/* Node Phasors Table */}
         <div className="flex-1 flex flex-col min-w-0 border border-[var(--border-subtle)] rounded bg-[var(--bg-elevated)] overflow-hidden">
           <div className="px-3 py-2 bg-[var(--bg-main)] border-b border-[var(--border-subtle)] font-semibold text-[11px] text-[var(--text-secondary)] uppercase tracking-wider flex items-center justify-between">
@@ -99,8 +100,8 @@ export const PhasorTableTab: React.FC<PhasorTableTabProps> = ({
               <thead>
                 <tr className="border-b border-[var(--border-subtle)] text-[10px] text-[var(--text-muted)] bg-[var(--bg-elevated)]">
                   <th className="py-1.5 px-3 font-semibold font-sans">Node</th>
-                  <th className="py-1.5 px-3 font-semibold">|V_peak|</th>
-                  <th className="py-1.5 px-3 font-semibold">V_RMS</th>
+                  <th className="py-1.5 px-3 font-semibold">|V<sub>peak</sub>|</th>
+                  <th className="py-1.5 px-3 font-semibold">V<sub>RMS</sub></th>
                   <th className="py-1.5 px-3 font-semibold">Polar Form</th>
                   <th className="py-1.5 px-3 font-semibold">Rectangular Form</th>
                 </tr>
@@ -121,7 +122,9 @@ export const PhasorTableTab: React.FC<PhasorTableTabProps> = ({
                   return (
                     <tr key={nodeId} className="hover:bg-[var(--bg-main)]/50 transition-colors">
                       <td className="py-1.5 px-3 font-sans font-medium flex items-center gap-1.5">
-                        <span className="text-[var(--text-primary)]">{nodeId}</span>
+                        <span className="text-[var(--text-primary)]">
+                          <MathFormattedText text={nodeId} />
+                        </span>
                         {isGround && (
                           <span className="px-1.5 py-0.2 rounded text-[9px] font-sans font-semibold bg-emerald-500/20 text-emerald-300">
                             GND
@@ -186,7 +189,7 @@ export const PhasorTableTab: React.FC<PhasorTableTabProps> = ({
                     <tr key={compId} className="hover:bg-[var(--bg-main)]/50 transition-colors">
                       <td className="py-1.5 px-3 font-sans font-medium">
                         <span className="text-[var(--text-primary)] font-semibold">
-                          {comp?.designator ?? compId}
+                          <MathFormattedText text={comp?.designator ?? compId} />
                         </span>
                       </td>
                       <td className="py-1.5 px-3 text-[var(--text-primary)] font-semibold">
@@ -287,7 +290,7 @@ export const PhasorTableTab: React.FC<PhasorTableTabProps> = ({
                 return (
                   <tr key={compId} className="hover:bg-[var(--bg-main)]/50 transition-colors">
                     <td className="py-1.5 px-3 font-sans font-medium text-[var(--text-primary)]">
-                      {comp?.designator ?? compId}
+                      <MathFormattedText text={comp?.designator ?? compId} />
                     </td>
                     <td className="py-1.5 px-3 text-[var(--text-primary)]">
                       {formatEngineering(vMag, "V")}

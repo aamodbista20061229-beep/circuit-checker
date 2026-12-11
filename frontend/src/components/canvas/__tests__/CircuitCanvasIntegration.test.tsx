@@ -67,9 +67,8 @@ describe("CircuitCanvas Integration", () => {
   it("opens parameter editor when placing a component and double clicking it", () => {
     const { container } = render(<App />);
 
-    // Click resistor in library to arm placement mode
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
+    // Press shortcut 1 to arm placement mode
+    fireEvent.keyDown(window, { key: "1" });
 
     // Clicking library item does NOT place component yet
     expect(container.querySelector(".react-flow__node")).toBeNull();
@@ -87,15 +86,14 @@ describe("CircuitCanvas Integration", () => {
     fireEvent.doubleClick(flowNode!);
 
     // Property panel / parameter input is shown
-    expect(screen.getByText(/Resistance/i)).toBeDefined();
+    expect(screen.getAllByText(/Resistance/i).length).toBeGreaterThan(0);
   });
 
   it("does not select all on Shift+A or Ctrl+A, but selects all via canvas context menu, and supports Ctrl+C and Ctrl+V", () => {
     const { container } = render(<App />);
 
-    // Place a resistor via placement mode (click library then click canvas pane)
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
+    // Place a resistor via placement mode (press 1 then click canvas pane)
+    fireEvent.keyDown(window, { key: "1" });
     const pane = container.querySelector(".react-flow__pane");
     expect(pane).not.toBeNull();
     fireEvent.click(pane!);
@@ -143,9 +141,8 @@ describe("CircuitCanvas Integration", () => {
   it("focuses primary property input when pressing E for a single selected component", () => {
     const { container } = render(<App />);
 
-    // Place a resistor via library + pane click
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
+    // Place a resistor via shortcut 1 + pane click
+    fireEvent.keyDown(window, { key: "1" });
     const pane = container.querySelector(".react-flow__pane");
     expect(pane).not.toBeNull();
     fireEvent.click(pane!);

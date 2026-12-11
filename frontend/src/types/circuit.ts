@@ -10,6 +10,7 @@ export type BackendComponentType =
   | "ac_voltage_source"
   | "dc_current_source"
   | "ac_current_source"
+  | "switch"
   | "ground";
 
 export type BackendAnalysisMode = "dc" | "ac" | "transient";
@@ -67,6 +68,16 @@ export interface ACCurrentSourceParams {
   dc_offset: number;
 }
 
+export interface SwitchEvent {
+  time_s: number;
+  target_state: "open" | "closed";
+}
+
+export interface SwitchParams {
+  initial_state: "open" | "closed";
+  events: SwitchEvent[];
+}
+
 export type GroundParams = Record<string, never>;
 
 interface ComponentBase {
@@ -111,6 +122,11 @@ export interface ACCurrentSourceComponent extends ComponentBase {
   parameters: ACCurrentSourceParams;
 }
 
+export interface SwitchComponent extends ComponentBase {
+  type: "switch";
+  parameters: SwitchParams;
+}
+
 export interface GroundComponent extends ComponentBase {
   type: "ground";
   parameters: GroundParams;
@@ -124,6 +140,7 @@ export type CircuitComponent =
   | ACVoltageSourceComponent
   | DCCurrentSourceComponent
   | ACCurrentSourceComponent
+  | SwitchComponent
   | GroundComponent;
 
 export interface TerminalEndpointRef {

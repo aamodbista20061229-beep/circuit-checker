@@ -164,7 +164,7 @@ describe("ResultsDock", () => {
     // Tabs should now be visible
     expect(screen.getByTestId("tab-overview")).toBeDefined();
     expect(screen.getByTestId("tab-table")).toBeDefined();
-    expect(screen.getByTestId("tab-waveforms")).toBeDefined();
+    expect(screen.queryByTestId("tab-waveforms")).toBeNull();
     expect(screen.getByTestId("tab-phasors")).toBeDefined();
     expect(screen.getByTestId("tab-diagnostics")).toBeDefined();
 
@@ -198,8 +198,8 @@ describe("ResultsDock", () => {
     expect(screen.getAllByText("10.000 V").length).toBeGreaterThanOrEqual(1);
 
     // Verify component table contains R1 and V1 with power directions
-    expect(screen.getByText("R1")).toBeDefined();
-    expect(screen.getByText("V1")).toBeDefined();
+    expect(screen.getByLabelText("R1")).toBeDefined();
+    expect(screen.getByLabelText("V1")).toBeDefined();
     expect(screen.getByText("Absorbing")).toBeDefined();
     expect(screen.getByText("Supplying")).toBeDefined();
   });
@@ -223,10 +223,6 @@ describe("ResultsDock", () => {
     // Click Diagnostics tab
     fireEvent.click(screen.getByTestId("tab-diagnostics"));
     expect(screen.getByTestId("diagnostics-tab")).toBeDefined();
-
-    // Click Waveforms tab
-    fireEvent.click(screen.getByTestId("tab-waveforms"));
-    expect(screen.getByTestId("waveform-empty-state")).toBeDefined(); // DC snapshot has no waveforms
   });
 
   it("renders Stale banner and pill when circuit has been modified", () => {
@@ -339,7 +335,7 @@ describe("ResultsDock", () => {
     fireEvent.click(screen.getByTestId("results-dock-toggle"));
     fireEvent.click(screen.getByTestId("tab-table"));
     expect(screen.getByTestId("results-table-tab")).toBeDefined();
-    expect(screen.getByText("R1")).toBeDefined();
+    expect(screen.getByLabelText("R1")).toBeDefined();
   });
 
   it("auto-expands and renders AC Phasors tab on AC simulation", () => {
@@ -400,7 +396,7 @@ describe("ResultsDock", () => {
     expect(screen.getByText("Component Complex Power & PF")).toBeDefined();
   });
 
-  it("auto-expands and renders Waveforms tab on Transient simulation", () => {
+  it("auto-expands and switches to Overview tab on Transient simulation", () => {
     const transSnapshot: MeasurementSnapshot = {
       runId: "run-trans-1",
       mode: "transient",
@@ -433,10 +429,8 @@ describe("ResultsDock", () => {
 
     render(<ResultsDock simulation={simulation} circuit={mockCircuit} />);
 
-    expect(screen.getByTestId("waveform-plot")).toBeDefined();
-    expect(screen.getByTestId("waveform-metrics-strip")).toBeDefined();
-    expect(screen.getAllByText("V(n1)").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText("I(R1)").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByTestId("results-overview-tab")).toBeDefined();
+    expect(screen.queryByTestId("tab-waveforms")).toBeNull();
   });
 
   it("displays ngspice verification comparison in Diagnostics tab when verification data is present", () => {

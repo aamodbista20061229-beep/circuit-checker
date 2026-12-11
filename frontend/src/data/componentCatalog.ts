@@ -50,6 +50,22 @@ export const COMPONENT_CATALOG: ComponentCatalogItem[] = [
       unit: "µF",
     },
   },
+  {
+    id: "SWITCH",
+    type: "SWITCH",
+    name: "SPST Switch",
+    prefix: "SW",
+    category: "Basic Components",
+    defaultValueDisplay: "Open",
+    unit: "",
+    description: "Single-Pole Single-Throw switch supporting initial state and timed switching events.",
+    terminalCount: 2,
+    keywords: ["switch", "sw", "spst", "toggle", "open", "close", "timed", "passive", "basic"],
+    defaultParams: {
+      value: 0,
+      unit: "",
+    },
+  },
 
   // Sources
   {

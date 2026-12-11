@@ -83,7 +83,7 @@ export const ResultsOverviewTab: React.FC<ResultsOverviewTabProps> = ({
   return (
     <div
       data-testid="results-overview-tab"
-      className="flex flex-col gap-3 p-4 h-full overflow-y-auto text-xs"
+      className="flex flex-col gap-2 p-2.5 h-full overflow-y-auto text-xs"
     >
       {/* Stale Result Warning Banner */}
       {isStale && (
@@ -120,16 +120,16 @@ export const ResultsOverviewTab: React.FC<ResultsOverviewTabProps> = ({
       )}
 
       {/* Grid of Key Info Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
         {/* Status & Engine Card */}
-        <div className="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-col gap-1">
-          <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+        <div className="p-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-col gap-0.5">
+          <span className="text-[9.5px] uppercase tracking-wider text-[var(--text-muted)]">
             Solver & Verification
           </span>
-          <span className="font-semibold text-sm text-[var(--text-primary)]">
+          <span className="font-semibold text-xs text-[var(--text-primary)]">
             MNA (numerical)
           </span>
-          <span className="text-[11px] text-[var(--text-secondary)]">
+          <span className="text-[10.5px] text-[var(--text-secondary)]">
             ngspice:{" "}
             <strong className="font-medium text-[var(--text-primary)]">
               {verification
@@ -149,56 +149,56 @@ export const ResultsOverviewTab: React.FC<ResultsOverviewTabProps> = ({
                 : "Not requested"}
             </strong>
           </span>
-          <span className="text-[10px] text-[var(--text-muted)] font-mono">
+          <span className="text-[9.5px] text-[var(--text-muted)] font-mono">
             Mode: {mode.toUpperCase()}
             {configuredEngine && ` • Req: ${configuredEngine.toUpperCase()}`}
           </span>
         </div>
 
         {/* Execution Timing Card */}
-        <div className="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-col gap-1">
-          <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+        <div className="p-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-col gap-0.5">
+          <span className="text-[9.5px] uppercase tracking-wider text-[var(--text-muted)]">
             Execution Time
           </span>
-          <span className="font-semibold text-sm text-[var(--text-primary)]">
+          <span className="font-semibold text-xs text-[var(--text-primary)]">
             {executionDurationMs !== null
               ? `${executionDurationMs.toFixed(1)} ms`
               : "—"}
           </span>
-          <span className="text-[11px] text-[var(--text-secondary)]">
+          <span className="text-[10.5px] text-[var(--text-secondary)]">
             Last run: {formattedTime}
           </span>
         </div>
 
         {/* Circuit Topology Card */}
-        <div className="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-col gap-1">
-          <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+        <div className="p-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-col gap-0.5">
+          <span className="text-[9.5px] uppercase tracking-wider text-[var(--text-muted)]">
             Circuit Topology
           </span>
-          <span className="font-semibold text-sm text-[var(--text-primary)]">
+          <span className="font-semibold text-xs text-[var(--text-primary)]">
             {componentCount} components
           </span>
-          <span className="text-[11px] text-[var(--text-secondary)]">
+          <span className="text-[10.5px] text-[var(--text-secondary)]">
             {nodeCount > 0 ? `${nodeCount} electrical nodes` : "Unsolved nodes"}
           </span>
         </div>
 
         {/* Electrical Summary Card */}
-        <div className="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-col gap-1">
-          <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+        <div className="p-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-col gap-0.5">
+          <span className="text-[9.5px] uppercase tracking-wider text-[var(--text-muted)]">
             Circuit Scale
           </span>
-          <span className="font-semibold text-sm text-[var(--text-primary)]">
+          <span className="font-semibold text-xs text-[var(--text-primary)]">
             {maxNodeVoltage > 0 ? `Max |V|: ${formatEngineering(maxNodeVoltage, "V")}` : "0.000 V"}
           </span>
-          <span className="text-[11px] text-[var(--text-secondary)]">
+          <span className="text-[10.5px] text-[var(--text-secondary)]">
             Total P_abs: {formatEngineering(totalAbsorbedPower, "W")}
           </span>
         </div>
       </div>
 
       {/* State details & run note */}
-      <div className="mt-1 px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] flex items-center justify-between">
+      <div className="px-2.5 py-1 rounded bg-[var(--bg-main)] border border-[var(--border-subtle)] text-[10.5px] text-[var(--text-secondary)] flex items-center justify-between">
         <span>
           Status:{" "}
           <strong

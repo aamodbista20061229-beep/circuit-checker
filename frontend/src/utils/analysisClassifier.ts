@@ -484,13 +484,20 @@ export function qualifyRcRlCircuit(circuit: CircuitDocument): RcRlQualification 
  * Synthesizes editable initial transient time-grid settings (t_stop_s, t_step_s).
  */
 export function synthesizeTransientTimeGrid(circuit: CircuitDocument): TransientGridRecommendation {
-  // Extract all active AC frequencies
+  // Extract all active AC frequencies and switch events
   const acFreqs: number[] = [];
+  const eventTimes: number[] = [];
   for (const comp of circuit.components) {
     if (comp.type === "ac_voltage_source" || comp.type === "ac_current_source") {
       const f = comp.parameters.frequency;
       if (Number.isFinite(f) && f > 0) {
         acFreqs.push(f);
+      }
+    } else if (comp.type === "switch" && comp.parameters.events) {
+      for (const ev of comp.parameters.events) {
+        if (typeof ev.time_s === "number" && Number.isFinite(ev.time_s) && ev.time_s > 0) {
+          eventTimes.push(ev.time_s);
+        }
       }
     }
   }
@@ -500,8 +507,13 @@ export function synthesizeTransientTimeGrid(circuit: CircuitDocument): Transient
     const fMin = Math.min(...acFreqs);
     const fMax = Math.max(...acFreqs);
 
-    // 1. Raw requested observation duration (5 full cycles of slowest wave)
-    const tStopRaw = 5.0 / fMin;
+    // 1. Raw requested observation duration (5 full cycles of slowest wave, or at least beyond the latest switch event)
+    let tStopRaw = 5.0 / fMin;
+    if (eventTimes.length > 0) {
+      const maxEventTime = Math.max(...eventTimes);
+      // Ensure we observe at least 2 full cycles after the latest event, or at least 1.5x maxEventTime
+      tStopRaw = Math.max(tStopRaw, maxEventTime + 2.0 / fMin, maxEventTime * 1.5);
+    }
 
     // 2. Clamped observation window
     const tStopClamped = Math.max(T_STOP_MIN_S, Math.min(tStopRaw, T_STOP_MAX_S));
@@ -540,7 +552,9 @@ export function synthesizeTransientTimeGrid(circuit: CircuitDocument): Transient
       isQualifiedRcRl: false,
       timeConstant: null,
       tauType: null,
-      qualificationReason: `Synthesized from AC frequencies (f_min=${fMin} Hz, f_max=${fMax} Hz).`,
+      qualificationReason: `Synthesized from AC frequencies (f_min=${fMin} Hz, f_max=${fMax} Hz)${
+        eventTimes.length > 0 ? " and timed switch events" : ""
+      }.`,
       samplingDiagnostics,
       isBaselineFallback: false,
     };
@@ -550,10 +564,14 @@ export function synthesizeTransientTimeGrid(circuit: CircuitDocument): Transient
   const rcRl = qualifyRcRlCircuit(circuit);
   if (rcRl.isQualified && rcRl.timeConstant !== null) {
     const tau = rcRl.timeConstant;
-    const tStopRaw = 5.0 * tau;
+    let tStopRaw = 5.0 * tau;
+    if (eventTimes.length > 0) {
+      const maxEventTime = Math.max(...eventTimes);
+      tStopRaw = Math.max(tStopRaw, maxEventTime + 5.0 * tau, maxEventTime * 1.5);
+    }
     const tStopClamped = Math.max(T_STOP_MIN_S, Math.min(tStopRaw, T_STOP_MAX_S));
 
-    // Target 500 steps across 5 tau (step = tau / 100)
+    // Target 500 steps across observation window (step = tau / 100)
     let stepCount = Math.max(MIN_STEP_COUNT, Math.min(500, MAX_STEP_COUNT));
     let tStep = tStopClamped / stepCount;
     if (tStep < T_STEP_MIN_S) {
@@ -588,7 +606,43 @@ export function synthesizeTransientTimeGrid(circuit: CircuitDocument): Transient
     };
   }
 
-  // Case C: Unqualified or generic baseline fallback
+  // Case C: Circuit with timed switch events but without AC or qualified RC/RL (e.g. DC source + switch + resistor)
+  if (eventTimes.length > 0) {
+    const maxEventTime = Math.max(...eventTimes);
+    // Observe at least 2x the event time, or maxEventTime + 10ms
+    const tStopRaw = Math.max(maxEventTime * 2.0, maxEventTime + 0.01, BASELINE_T_STOP_S);
+    const tStopClamped = Math.max(T_STOP_MIN_S, Math.min(tStopRaw, T_STOP_MAX_S));
+    let stepCount = Math.max(MIN_STEP_COUNT, Math.min(500, MAX_STEP_COUNT));
+    let tStep = tStopClamped / stepCount;
+    if (tStep < T_STEP_MIN_S) {
+      stepCount = Math.max(1, Math.min(MAX_STEP_COUNT, Math.floor(tStopClamped / T_STEP_MIN_S)));
+      tStep = tStopClamped / stepCount;
+    }
+
+    if (isIntegerStepRatio(tStopClamped, tStep)) {
+      return {
+        t_stop_s: tStopClamped,
+        t_step_s: tStep,
+        stepCount,
+        isQualifiedRcRl: false,
+        timeConstant: null,
+        tauType: null,
+        qualificationReason: `Synthesized for timed switch events (max event t = ${(maxEventTime * 1000).toFixed(2)} ms).`,
+        samplingDiagnostics: {
+          kFast: null,
+          mSlow: null,
+          fastWaveStatus: null,
+          slowWaveStatus: null,
+          statusLevel: "normal",
+          badgeTitle: "Switch Event Grid",
+          message: `Time grid configured to observe switch transitions (t_stop = ${(tStopClamped * 1000).toFixed(2)} ms).`,
+        },
+        isBaselineFallback: false,
+      };
+    }
+  }
+
+  // Case D: Unqualified or generic baseline fallback
   return createBaselineTransientGrid(rcRl.reason);
 }
 
@@ -623,6 +677,7 @@ export function detectRecommendedAnalysisMode(circuit: CircuitDocument): Classif
   const acSources: CircuitComponent[] = [];
   const sourceFrequenciesHz: number[] = [];
   const limitations: string[] = [];
+  let hasSwitchEvents = false;
 
   for (const comp of circuit.components) {
     if (comp.type === "dc_voltage_source" || comp.type === "dc_current_source") {
@@ -635,12 +690,28 @@ export function detectRecommendedAnalysisMode(circuit: CircuitDocument): Classif
       } else {
         limitations.push(`Source ${comp.designator || comp.id} has invalid or non-positive frequency.`);
       }
+    } else if (comp.type === "switch" && comp.parameters.events && comp.parameters.events.length > 0) {
+      hasSwitchEvents = true;
     }
   }
 
   const hasDc = dcSources.length > 0;
   const hasAc = acSources.length > 0;
   const transientGrid = synthesizeTransientTimeGrid(circuit);
+
+  // 0. Switching events in circuit require transient analysis
+  if (hasSwitchEvents) {
+    return {
+      detectedMode: "mixed",
+      recommendedMode: "transient",
+      reason:
+        "Circuit contains scheduled switching events. Transient analysis simulates dynamic topology changes and circuit response across time.",
+      limitations,
+      sourceFrequenciesHz,
+      commonFrequencyHz: null,
+      transientGrid,
+    };
+  }
 
   // 1. Mixed DC and AC Sources
   if (hasDc && hasAc) {

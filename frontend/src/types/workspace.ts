@@ -12,6 +12,7 @@ export type ComponentType =
   | "AC_VOLTAGE_SOURCE"
   | "DC_CURRENT_SOURCE"
   | "AC_CURRENT_SOURCE"
+  | "SWITCH"
   | "GROUND";
 
 export interface ComponentParameters {
@@ -20,6 +21,7 @@ export interface ComponentParameters {
   secondaryValue?: number; // e.g. frequency in Hz
   secondaryUnit?: string;
   phase?: number;          // e.g. phase in degrees
+  switchEvents?: Array<{ time_s: number; target_state: "open" | "closed" }>;
 }
 
 export interface ComponentCatalogItem {

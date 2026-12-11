@@ -92,6 +92,42 @@ export function buildWireMenuItems(actions: {
   ];
 }
 
+export function buildMultiSelectionMenuItems(actions: {
+  onCreateGroup?: () => void;
+  onUngroup?: () => void;
+  onDeleteSelected: () => void;
+}): ContextMenuItem[] {
+  const items: ContextMenuItem[] = [];
+
+  if (actions.onCreateGroup) {
+    items.push({
+      id: "selection-create-group",
+      label: "Group Selection",
+      shortcut: "Ctrl+G",
+      onSelect: actions.onCreateGroup,
+    });
+  }
+
+  if (actions.onUngroup) {
+    items.push({
+      id: "selection-ungroup",
+      label: "Ungroup",
+      shortcut: "Ctrl+Shift+G",
+      onSelect: actions.onUngroup,
+    });
+  }
+
+  items.push({
+    id: "selection-delete",
+    label: "Delete Selected",
+    shortcut: "Del",
+    danger: true,
+    onSelect: actions.onDeleteSelected,
+  });
+
+  return items;
+}
+
 export function buildCanvasMenuItems(actions: {
   canUndo: boolean;
   canRedo: boolean;
@@ -276,6 +312,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     <div
       ref={menuRef}
       role="menu"
+      data-testid="canvas-context-menu"
       aria-label="Schematic Context Menu"
       aria-orientation="vertical"
       tabIndex={-1}

@@ -6,6 +6,7 @@ export interface PanelSplitterProps {
   maxWidth?: number;
   onResize: (newWidth: number) => void;
   id?: string;
+  ariaLabel?: string;
   ariaControls?: string;
   className?: string;
 }
@@ -16,6 +17,7 @@ export const PanelSplitter: React.FC<PanelSplitterProps> = ({
   maxWidth = 420,
   onResize,
   id = "sidebar-splitter",
+  ariaLabel = "Sidebar Resize Handle",
   ariaControls = "workspace-sidebar",
   className = "",
 }) => {
@@ -83,7 +85,7 @@ export const PanelSplitter: React.FC<PanelSplitterProps> = ({
       role="separator"
       tabIndex={0}
       aria-orientation="vertical"
-      aria-label="Sidebar Resize Handle"
+      aria-label={ariaLabel}
       aria-controls={ariaControls}
       aria-valuenow={width}
       aria-valuemin={minWidth}

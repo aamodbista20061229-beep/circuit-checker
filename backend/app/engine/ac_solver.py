@@ -109,9 +109,12 @@ def assemble_ac_mna(
         n0, n1 = elem.nodes
         ctype = elem.component_type
 
-        if ctype in (ComponentType.RESISTOR, ComponentType.CAPACITOR, ComponentType.INDUCTOR):
+        if ctype in (ComponentType.RESISTOR, ComponentType.CAPACITOR, ComponentType.INDUCTOR, ComponentType.SWITCH):
             if ctype == ComponentType.RESISTOR:
                 y = complex(1.0 / elem.parameters["resistance"], 0.0)
+            elif ctype == ComponentType.SWITCH:
+                is_closed = elem.parameters.get("initial_state", 0.0) >= 0.5
+                y = complex(1e6 if is_closed else 0.0, 0.0)
             elif ctype == ComponentType.CAPACITOR:
                 y = complex(0.0, omega * elem.parameters["capacitance"])
             else:
@@ -240,6 +243,9 @@ def solve_ac(
 
         if ctype == ComponentType.RESISTOR:
             i_comp = v_comp / elem.parameters["resistance"]
+        elif ctype == ComponentType.SWITCH:
+            is_closed = elem.parameters.get("initial_state", 0.0) >= 0.5
+            i_comp = v_comp * complex(1e6 if is_closed else 0.0, 0.0)
         elif ctype == ComponentType.CAPACITOR:
             i_comp = v_comp * complex(0.0, omega * elem.parameters["capacitance"])
         elif ctype == ComponentType.INDUCTOR:

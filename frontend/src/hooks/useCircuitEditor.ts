@@ -8,6 +8,7 @@ import type {
   Position,
   WireConnection,
 } from "../types/circuit";
+import type { CircuitGroup } from "../types/project";
 import type { ComponentParameters, ComponentType } from "../types/workspace";
 import {
   applyDisplayParamsToComponent,
@@ -44,28 +45,39 @@ interface CircuitClipboard {
   pasteCount: number;
 }
 
-interface EditorHistory {
-  past: CircuitDocument[];
-  present: CircuitDocument;
-  future: CircuitDocument[];
+interface EditorSnapshot {
+  document: CircuitDocument;
+  groups: CircuitGroup[];
 }
 
-function pushHistory(state: EditorHistory, next: CircuitDocument): EditorHistory {
+interface EditorHistory {
+  past: EditorSnapshot[];
+  present: EditorSnapshot;
+  future: EditorSnapshot[];
+}
+
+function pushHistory(state: EditorHistory, nextDoc: CircuitDocument, nextGroups?: CircuitGroup[]): EditorHistory {
   const nextPast = [...state.past, state.present];
   if (nextPast.length > MAX_HISTORY) {
     nextPast.shift();
   }
   return {
     past: nextPast,
-    present: next,
+    present: {
+      document: nextDoc,
+      groups: nextGroups ?? state.present.groups,
+    },
     future: [],
   };
 }
 
-export function useCircuitEditor(initialDoc?: CircuitDocument) {
+export function useCircuitEditor(initialDoc?: CircuitDocument, initialGroups?: CircuitGroup[]) {
   const [history, setHistory] = useState<EditorHistory>(() => ({
     past: [],
-    present: initialDoc ?? createEmptyCircuitDocument(),
+    present: {
+      document: initialDoc ?? createEmptyCircuitDocument(),
+      groups: initialGroups ?? [],
+    },
     future: [],
   }));
   const [selectedNodeIds, setSelectedNodeIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -77,8 +89,8 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
 
   // Pure classification derived from present circuit document
   const classification = useMemo<ClassificationResult>(
-    () => detectRecommendedAnalysisMode(history.present),
-    [history.present],
+    () => detectRecommendedAnalysisMode(history.present.document),
+    [history.present.document],
   );
 
   const detectedMode = classification.detectedMode;
@@ -95,12 +107,25 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
     setSelectedAnalysisMode("auto");
   }, []);
 
+  const loadProject = useCallback((doc: CircuitDocument, newGroups?: CircuitGroup[]) => {
+    setHistory({
+      past: [],
+      present: {
+        document: doc,
+        groups: newGroups ?? [],
+      },
+      future: [],
+    });
+    setSelectedNodeIds(new Set());
+    setSelectedEdgeIds(new Set());
+  }, []);
+
   // Synchronized active circuit for consumer components
   const activeCircuit = useMemo<CircuitDocument>(() => {
     if (selectedAnalysisMode !== "auto") {
-      return history.present;
+      return history.present.document;
     }
-    const baseAnalysis = history.present.analysis;
+    const baseAnalysis = history.present.document.analysis;
     const resolvedMode = effectiveMode;
     let resolvedAcFreq = baseAnalysis.ac_frequency_hz;
     let resolvedTStop = baseAnalysis.t_stop_s;
@@ -128,11 +153,11 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
       baseAnalysis.t_stop_s === resolvedTStop &&
       baseAnalysis.t_step_s === resolvedTStep
     ) {
-      return history.present;
+      return history.present.document;
     }
 
     return {
-      ...history.present,
+      ...history.present.document,
       analysis: {
         ...baseAnalysis,
         mode: resolvedMode,
@@ -141,36 +166,47 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
         t_step_s: resolvedTStep,
       },
     };
-  }, [history.present, selectedAnalysisMode, effectiveMode, classification]);
+  }, [history.present.document, selectedAnalysisMode, effectiveMode, classification]);
 
   // Derived exclusive accessors
   const selectedComponentId = useMemo(() => {
     if (selectedNodeIds.size !== 1) return null;
     const id = Array.from(selectedNodeIds)[0];
-    return history.present.components.some((c) => c.id === id) ? id : null;
-  }, [selectedNodeIds, history.present.components]);
+    return history.present.document.components.some((c) => c.id === id) ? id : null;
+  }, [selectedNodeIds, history.present.document.components]);
 
   const selectedJunctionId = useMemo(() => {
     if (selectedNodeIds.size !== 1) return null;
     const id = Array.from(selectedNodeIds)[0];
-    return history.present.junctions.some((j) => j.id === id) ? id : null;
-  }, [selectedNodeIds, history.present.junctions]);
+    return history.present.document.junctions.some((j) => j.id === id) ? id : null;
+  }, [selectedNodeIds, history.present.document.junctions]);
 
   const selectedConnectionId = useMemo(() => {
     if (selectedEdgeIds.size !== 1) return null;
     const id = Array.from(selectedEdgeIds)[0];
-    return history.present.connections.some((w) => w.id === id) ? id : null;
-  }, [selectedEdgeIds, history.present.connections]);
+    return history.present.document.connections.some((w) => w.id === id) ? id : null;
+  }, [selectedEdgeIds, history.present.document.connections]);
+
+  const selectedGroupId = useMemo(() => {
+    const totalSelected = selectedNodeIds.size + selectedEdgeIds.size;
+    if (totalSelected === 0) return null;
+    const match = history.present.groups.find(
+      (g) =>
+        g.memberIds.length === totalSelected &&
+        g.memberIds.every((id) => selectedNodeIds.has(id) || selectedEdgeIds.has(id)),
+    );
+    return match ? match.id : null;
+  }, [selectedNodeIds, selectedEdgeIds, history.present.groups]);
 
   const selectAll = useCallback(() => {
     const allNodeIds = new Set<string>([
-      ...history.present.components.map((c) => c.id),
-      ...history.present.junctions.map((j) => j.id),
+      ...history.present.document.components.map((c) => c.id),
+      ...history.present.document.junctions.map((j) => j.id),
     ]);
-    const allEdgeIds = new Set<string>(history.present.connections.map((w) => w.id));
+    const allEdgeIds = new Set<string>(history.present.document.connections.map((w) => w.id));
     setSelectedNodeIds(allNodeIds);
     setSelectedEdgeIds(allEdgeIds);
-  }, [history.present.components, history.present.junctions, history.present.connections]);
+  }, [history.present.document.components, history.present.document.junctions, history.present.document.connections]);
 
   const selectElements = useCallback(
     (nodeIds: Iterable<string>, edgeIds: Iterable<string> = []) => {
@@ -199,13 +235,48 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
     }
   }, []);
 
-  const commit = useCallback((updater: (doc: CircuitDocument) => CircuitDocument) => {
-    setHistory((prev) => {
-      const next = updater(prev.present);
-      if (next === prev.present) return prev;
-      return pushHistory(prev, next);
-    });
-  }, []);
+  const commit = useCallback(
+    (updater: (doc: CircuitDocument, groups: CircuitGroup[]) => { doc: CircuitDocument; groups?: CircuitGroup[] } | CircuitDocument) => {
+      setHistory((prev) => {
+        const result = updater(prev.present.document, prev.present.groups);
+        let nextDoc: CircuitDocument;
+        let nextGroups: CircuitGroup[] | undefined;
+        if ("doc" in result && "components" in (result as { doc: CircuitDocument }).doc) {
+          nextDoc = (result as { doc: CircuitDocument; groups?: CircuitGroup[] }).doc;
+          nextGroups = (result as { doc: CircuitDocument; groups?: CircuitGroup[] }).groups;
+        } else {
+          nextDoc = result as CircuitDocument;
+        }
+
+        // Clean up group membership if elements were removed
+        const validIds = new Set<string>([
+          ...nextDoc.components.map((c) => c.id),
+          ...nextDoc.junctions.map((j) => j.id),
+          ...nextDoc.connections.map((w) => w.id),
+        ]);
+        const prevGroups = prev.present.groups;
+        const groupsToClean = nextGroups ?? prevGroups;
+        const cleanedGroups = groupsToClean.length > 0
+          ? groupsToClean
+              .map((g) => ({
+                ...g,
+                memberIds: g.memberIds.filter((id) => validIds.has(id)),
+              }))
+              .filter((g) => g.memberIds.length > 0)
+          : groupsToClean;
+
+        const groupsUnchanged = cleanedGroups === prevGroups ||
+          (cleanedGroups.length === prevGroups.length &&
+           cleanedGroups.every((g, idx) => g.id === prevGroups[idx].id && g.name === prevGroups[idx].name && g.memberIds.length === prevGroups[idx].memberIds.length));
+
+        if (nextDoc === prev.present.document && groupsUnchanged) {
+          return prev;
+        }
+        return pushHistory(prev, nextDoc, cleanedGroups);
+      });
+    },
+    [],
+  );
 
   const undo = useCallback(() => {
     setHistory((prev) => {
@@ -240,7 +311,7 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
       rotation = 0,
     ): string => {
       const bType = toBackendType(catalogType);
-      const designator = nextUniqueDesignator(bType, history.present.components);
+      const designator = nextUniqueDesignator(bType, history.present.document.components);
       const createdId =
         idOverride ??
         `comp_${designator.toLowerCase()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -262,7 +333,7 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
       }
       return createdId;
     },
-    [commit, history.present.components, setSelectedComponentId, setSelectedConnectionId],
+    [commit, history.present.document.components, setSelectedComponentId, setSelectedConnectionId],
   );
 
   const moveComponent = useCallback(
@@ -489,7 +560,7 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
         y: position.y - pinOffset.y,
       };
 
-      const designator = nextUniqueDesignator("ground", history.present.components);
+      const designator = nextUniqueDesignator("ground", history.present.document.components);
       const groundId = `comp_${designator.toLowerCase()}_${Math.random().toString(36).slice(2, 7)}`;
 
       commit((doc) => {
@@ -557,7 +628,7 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
       });
       return groundId;
     },
-    [commit, history.present.components],
+    [commit, history.present.document.components],
   );
 
 
@@ -863,7 +934,7 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
       return false;
     }
 
-    const doc = history.present;
+    const doc = history.present.document;
     const copiedComponents = doc.components
       .filter((c) => selectedNodeIds.has(c.id))
       .map((c) => JSON.parse(JSON.stringify(c)) as CircuitComponent);
@@ -903,14 +974,14 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
       pasteCount: 1,
     });
     return true;
-  }, [selectedNodeIds, selectedEdgeIds, history.present]);
+  }, [selectedNodeIds, selectedEdgeIds, history.present.document]);
 
   const pasteClipboard = useCallback(() => {
     if (!clipboard || (clipboard.components.length === 0 && clipboard.junctions.length === 0)) {
       return false;
     }
 
-    const currentDoc = history.present;
+    const currentDoc = history.present.document;
     const delta = 20 * clipboard.pasteCount;
     const existingIds = new Set<string>([
       ...currentDoc.components.map((c) => c.id),
@@ -1030,14 +1101,219 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
     // Increment pasteCount for subsequent cascade paste without mutating clipboard items
     setClipboard((prev) => (prev ? { ...prev, pasteCount: prev.pasteCount + 1 } : null));
     return true;
-  }, [clipboard, history.present, commit]);
+  }, [clipboard, history.present.document, commit]);
 
   const canPaste = Boolean(
     clipboard && (clipboard.components.length > 0 || clipboard.junctions.length > 0),
   );
 
+  // --- FIGMA-STYLE GROUPS IMPLEMENTATION ---
+
+  const groups = history.present.groups;
+
+  const createGroup = useCallback(
+    (name?: string): string | null => {
+      const selectedMembers = [...Array.from(selectedNodeIds), ...Array.from(selectedEdgeIds)];
+      if (selectedMembers.length === 0) return null;
+
+      const groupId = `grp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const defaultName = name || `Group ${history.present.groups.length + 1}`;
+
+      commit((doc, prevGroups) => {
+        // Enforce: No overlapping group membership.
+        // Remove selected elements from any existing group first.
+        const cleanedExisting = prevGroups.map((g) => ({
+          ...g,
+          memberIds: g.memberIds.filter((id) => !selectedMembers.includes(id)),
+        })).filter((g) => g.memberIds.length > 0);
+
+        const newGroup: CircuitGroup = {
+          id: groupId,
+          name: defaultName,
+          memberIds: selectedMembers,
+        };
+
+        return {
+          doc,
+          groups: [...cleanedExisting, newGroup],
+        };
+      });
+
+      return groupId;
+    },
+    [selectedNodeIds, selectedEdgeIds, history.present.groups, commit],
+  );
+
+  const ungroup = useCallback(
+    (groupId: string) => {
+      commit((doc, prevGroups) => {
+        const nextGroups = prevGroups.filter((g) => g.id !== groupId);
+        return {
+          doc,
+          groups: nextGroups,
+        };
+      });
+    },
+    [commit],
+  );
+
+  const renameGroup = useCallback(
+    (groupId: string, newName: string) => {
+      const trimmed = newName.trim();
+      if (!trimmed) return;
+      commit((doc, prevGroups) => ({
+        doc,
+        groups: prevGroups.map((g) => (g.id === groupId ? { ...g, name: trimmed } : g)),
+      }));
+    },
+    [commit],
+  );
+
+  const removeFromGroup = useCallback(
+    (elementId: string) => {
+      commit((doc, prevGroups) => ({
+        doc,
+        groups: prevGroups
+          .map((g) => ({
+            ...g,
+            memberIds: g.memberIds.filter((id) => id !== elementId),
+          }))
+          .filter((g) => g.memberIds.length > 0),
+      }));
+    },
+    [commit],
+  );
+
+  const moveGroup = useCallback(
+    (groupId: string, delta: Position) => {
+      if (delta.x === 0 && delta.y === 0) return;
+      commit((doc, prevGroups) => {
+        const targetGroup = prevGroups.find((g) => g.id === groupId);
+        if (!targetGroup) return doc;
+
+        const memberSet = new Set(targetGroup.memberIds);
+
+        // 1. Translate member components
+        const nextComponents = doc.components.map((c) => {
+          if (!memberSet.has(c.id)) return c;
+          const currentPos = c.visual?.position ?? { x: 0, y: 0 };
+          return {
+            ...c,
+            visual: {
+              ...c.visual,
+              position: {
+                x: currentPos.x + delta.x,
+                y: currentPos.y + delta.y,
+              },
+              rotation: c.visual?.rotation ?? 0,
+              label_visible: c.visual?.label_visible ?? true,
+            },
+          };
+        });
+
+        // 2. Translate member junctions
+        const nextJunctions = doc.junctions.map((j) => {
+          if (!memberSet.has(j.id)) return j;
+          const currentPos = j.position ?? { x: 0, y: 0 };
+          return {
+            ...j,
+            position: {
+              x: currentPos.x + delta.x,
+              y: currentPos.y + delta.y,
+            },
+          };
+        });
+
+        // 3. For internal wires (both endpoints in group): translate waypoints by delta.
+        // For external wires (only one endpoint in group): do not translate waypoints (let dynamic routing adjust).
+        const nextConnections = doc.connections.map((w) => {
+          const sourceInGroup =
+            w.source.kind === "terminal"
+              ? memberSet.has(w.source.component_id)
+              : memberSet.has(w.source.junction_id);
+          const targetInGroup =
+            w.target.kind === "terminal"
+              ? memberSet.has(w.target.component_id)
+              : memberSet.has(w.target.junction_id);
+
+          const isInternal = sourceInGroup && targetInGroup;
+
+          if (isInternal && w.waypoints && w.waypoints.length > 0) {
+            return {
+              ...w,
+              waypoints: w.waypoints.map((wp) => ({
+                x: wp.x + delta.x,
+                y: wp.y + delta.y,
+              })),
+            };
+          }
+          return w;
+        });
+
+        return {
+          doc: {
+            ...doc,
+            components: nextComponents,
+            junctions: nextJunctions,
+            connections: nextConnections,
+          },
+          groups: prevGroups,
+        };
+      });
+    },
+    [commit],
+  );
+
+  const selectGroup = useCallback(
+    (groupId: string, shiftKey = false) => {
+      const targetGroup = history.present.groups.find((g) => g.id === groupId);
+      if (!targetGroup) return;
+
+      const groupNodeIds = new Set<string>();
+      const groupEdgeIds = new Set<string>();
+
+      const doc = history.present.document;
+      const compIds = new Set(doc.components.map((c) => c.id));
+      const juncIds = new Set(doc.junctions.map((j) => j.id));
+      const connIds = new Set(doc.connections.map((w) => w.id));
+
+      for (const id of targetGroup.memberIds) {
+        if (compIds.has(id) || juncIds.has(id)) {
+          groupNodeIds.add(id);
+        } else if (connIds.has(id)) {
+          groupEdgeIds.add(id);
+        }
+      }
+
+      if (shiftKey) {
+        setSelectedNodeIds((prev) => {
+          const next = new Set(prev);
+          groupNodeIds.forEach((id) => {
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+          });
+          return next;
+        });
+        setSelectedEdgeIds((prev) => {
+          const next = new Set(prev);
+          groupEdgeIds.forEach((id) => {
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+          });
+          return next;
+        });
+      } else {
+        setSelectedNodeIds(groupNodeIds);
+        setSelectedEdgeIds(groupEdgeIds);
+      }
+    },
+    [history.present.groups, history.present.document],
+  );
+
   return {
     circuit: activeCircuit,
+    groups,
+    loadProject,
     canUndo: history.past.length > 0,
     canRedo: history.future.length > 0,
     selectedNodeIds,
@@ -1045,6 +1321,13 @@ export function useCircuitEditor(initialDoc?: CircuitDocument) {
     selectedComponentId,
     selectedJunctionId,
     selectedConnectionId,
+    selectedGroupId,
+    createGroup,
+    ungroup,
+    renameGroup,
+    removeFromGroup,
+    moveGroup,
+    selectGroup,
     // Task 14D Phase 2:
     selectedAnalysisMode,
     setSelectedAnalysisMode,

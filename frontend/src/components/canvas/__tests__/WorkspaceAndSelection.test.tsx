@@ -41,37 +41,24 @@ beforeAll(() => {
 });
 
 describe("Workspace and Selection Verification", () => {
-  it("Workspace tab renders placed components, badges count, and allows selecting them", () => {
+  it("Layers sidebar renders placed components, badges count, and allows selecting them", () => {
     const { container } = render(<App />);
 
-    // Initially in library tab, switch to Workspace tab
-    const workspaceTabBtn = screen.getByRole("tab", { name: /Workspace/i });
-    fireEvent.click(workspaceTabBtn);
-
     // Empty state should be visible
-    expect(screen.getByText("No Placed Components")).toBeDefined();
+    expect(screen.getByText("Empty Schematic")).toBeDefined();
 
-    // Place a Resistor: switch to Library tab
-    const libraryTabBtn = screen.getByRole("tab", { name: /Components/i });
-    fireEvent.click(libraryTabBtn);
-
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
-
+    // Place a Resistor via shortcut 1
+    fireEvent.keyDown(window, { key: "1" });
     const pane = container.querySelector(".react-flow__pane");
     expect(pane).not.toBeNull();
     fireEvent.click(pane!);
 
-    // Place a Capacitor
-    const capBtn = screen.getByRole("button", { name: /capacitor/i });
-    fireEvent.click(capBtn);
+    // Place a Capacitor via shortcut 2
+    fireEvent.keyDown(window, { key: "2" });
     fireEvent.click(pane!);
 
-    // Switch back to Workspace tab
-    fireEvent.click(workspaceTabBtn);
-
     // Empty state is no longer visible
-    expect(screen.queryByText("No Placed Components")).toBeNull();
+    expect(screen.queryByText("Empty Schematic")).toBeNull();
 
     // Count badge pill shows "2"
     expect(screen.getByTestId("workspace-count-badge").textContent).toBe("2");
@@ -89,21 +76,20 @@ describe("Workspace and Selection Verification", () => {
     expect(c1Row.textContent).toContain("Capacitor");
     expect(c1Row.textContent).toContain("1 µF");
 
-    // Clicking R1 row selects it without auto-opening properties panel
+    // Clicking R1 row selects it and shows its properties in the Inspector
     fireEvent.click(r1Row);
-    expect(screen.queryByText(/Resistance/i)).toBeNull();
+    expect(screen.getAllByText(/Resistance/i).length).toBeGreaterThan(0);
 
-    // Explicit 'e' shortcut opens the properties panel for selected component
+    // Explicit 'e' shortcut focuses or opens properties panel for selected component
     fireEvent.keyDown(window, { key: "e", code: "KeyE" });
-    expect(screen.getByText(/Resistance/i)).toBeDefined();
+    expect(screen.getAllByText(/Resistance/i).length).toBeGreaterThan(0);
   });
 
   it("prevents bulk deletion and shows warning toast on Delete/Backspace when multiple items selected", () => {
     const { container } = render(<App />);
 
     // Place two resistors
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
+    fireEvent.keyDown(window, { key: "1" });
     const pane = container.querySelector(".react-flow__pane");
     fireEvent.click(pane!);
     fireEvent.click(pane!);
@@ -139,8 +125,7 @@ describe("Workspace and Selection Verification", () => {
     const { container } = render(<App />);
 
     // Place one resistor
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
+    fireEvent.keyDown(window, { key: "1" });
     const pane = container.querySelector(".react-flow__pane");
     fireEvent.click(pane!);
 
@@ -163,8 +148,7 @@ describe("Workspace and Selection Verification", () => {
     const { container } = render(<App />);
 
     // Place a resistor
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
+    fireEvent.keyDown(window, { key: "1" });
     const pane = container.querySelector(".react-flow__pane");
     fireEvent.click(pane!);
 
@@ -186,7 +170,7 @@ describe("Workspace and Selection Verification", () => {
     });
 
     // Close properties panel
-    const closeBtn = screen.getByRole("button", { name: /close/i });
+    const closeBtn = screen.getByRole("button", { name: "Close Properties" });
     fireEvent.click(closeBtn);
 
     // Panel is closed
@@ -261,22 +245,16 @@ describe("Workspace and Selection Verification", () => {
     const { container } = render(<App />);
 
     // Place Resistor R1
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
+    fireEvent.keyDown(window, { key: "1" });
     const pane = container.querySelector(".react-flow__pane");
     fireEvent.click(pane!);
-
-    // Switch to Workspace tab
-    const workspaceTabBtn = screen.getByRole("tab", { name: /Workspace/i });
-    fireEvent.click(workspaceTabBtn);
 
     // R1 row is present with initial value 1000 Ω
     expect(screen.getByTestId("workspace-item-R1").textContent).toContain("1000 Ω");
 
-    // Click R1 row to select it, then press 'e' to open properties panel
+    // Click R1 row to select it, properties panel shows in Inspector
     fireEvent.click(screen.getByTestId("workspace-item-R1"));
-    expect(screen.queryByText(/Resistance/i)).toBeNull();
-    fireEvent.keyDown(window, { key: "e", code: "KeyE" });
+    expect(screen.getByText(/Resistance/i)).toBeDefined();
 
     // Edit parameter value
     const input = screen.getByLabelText(/Resistance/i) as HTMLInputElement;
@@ -294,7 +272,7 @@ describe("Workspace and Selection Verification", () => {
     // R1 removed from Workspace tab and empty state appears
     await waitFor(() => {
       expect(screen.queryByTestId("workspace-item-R1")).toBeNull();
-      expect(screen.getByText("No Placed Components")).toBeDefined();
+      expect(screen.getByText("Empty Schematic")).toBeDefined();
     });
 
     // Undo restores R1
@@ -314,8 +292,7 @@ describe("Workspace and Selection Verification", () => {
     const { container } = render(<App />);
 
     // Place a resistor
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
+    fireEvent.keyDown(window, { key: "1" });
     const pane = container.querySelector(".react-flow__pane");
     fireEvent.click(pane!);
 
@@ -439,14 +416,12 @@ describe("Workspace and Selection Verification", () => {
     const { container } = render(<App />);
 
     // Place Resistor R1
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
+    fireEvent.keyDown(window, { key: "1" });
     const pane = container.querySelector(".react-flow__pane");
     fireEvent.click(pane!);
 
     // Place Capacitor C1
-    const capBtn = screen.getByRole("button", { name: /capacitor/i });
-    fireEvent.click(capBtn);
+    fireEvent.keyDown(window, { key: "2" });
     fireEvent.click(pane!);
 
     const nodes = container.querySelectorAll(".react-flow__node");
@@ -456,7 +431,7 @@ describe("Workspace and Selection Verification", () => {
     fireEvent.click(nodes[0]);
     fireEvent.keyDown(window, { key: "e", code: "KeyE" });
     await waitFor(() => {
-      expect(screen.getByText(/Resistance/i)).toBeDefined();
+      expect(screen.getAllByText(/Resistance/i).length).toBeGreaterThan(0);
     });
 
     // Right-click C1 (nodes[1]) and select Edit Parameter
@@ -466,7 +441,31 @@ describe("Workspace and Selection Verification", () => {
 
     // Properties panel now shows Capacitance
     await waitFor(() => {
-      expect(screen.getByText(/Capacitance/i)).toBeDefined();
+      expect(screen.getAllByText(/Capacitance/i).length).toBeGreaterThan(0);
     });
+  });
+
+  it("right-clicking a component row in the Layers list opens the Figma-style context menu", async () => {
+    const { container } = render(<App />);
+
+    // Place Resistor R1
+    fireEvent.keyDown(window, { key: "1" });
+    const pane = container.querySelector(".react-flow__pane");
+    fireEvent.click(pane!);
+
+    // Verify row in Layers
+    const r1Row = await screen.findByTestId("workspace-item-R1");
+    expect(r1Row).toBeDefined();
+
+    // Right-click the row
+    fireEvent.contextMenu(r1Row, { clientX: 200, clientY: 150 });
+
+    // Custom Figma-style context menu should be displayed with action items
+    const menu = await screen.findByTestId("canvas-context-menu");
+    expect(menu).toBeDefined();
+    expect(screen.getByRole("menuitem", { name: /Edit Parameter/i })).toBeDefined();
+    expect(screen.getByRole("menuitem", { name: /Rotate CW/i })).toBeDefined();
+    expect(screen.getByRole("menuitem", { name: /Rotate CCW/i })).toBeDefined();
+    expect(screen.getByRole("menuitem", { name: /Delete/i })).toBeDefined();
   });
 });

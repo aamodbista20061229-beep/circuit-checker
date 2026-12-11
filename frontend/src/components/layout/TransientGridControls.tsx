@@ -11,12 +11,19 @@ export interface TransientGridControlsProps {
   onSnapGrid?: () => void;
   recommendedGrid?: { t_stop_s: number; t_step_s: number };
   samplingDiagnostics?: {
-    fastCycleResolutionK: number | null;
-    slowWaveCyclesObserved: number | null;
-    isIntegerStep: boolean;
-    stepRatio: number;
-    diagnosticMessage: string;
-    warningSeverity: "normal" | "warning" | "severe";
+    fastCycleResolutionK?: number | null;
+    slowWaveCyclesObserved?: number | null;
+    isIntegerStep?: boolean;
+    stepRatio?: number;
+    diagnosticMessage?: string;
+    warningSeverity?: "normal" | "warning" | "severe";
+    kFast?: number | null;
+    mSlow?: number | null;
+    fastWaveStatus?: any;
+    slowWaveStatus?: any;
+    statusLevel?: any;
+    badgeTitle?: string;
+    message?: string;
   };
   disabled?: boolean;
 }
@@ -27,7 +34,7 @@ export const TransientGridControls: React.FC<TransientGridControlsProps> = ({
   onGridChange,
   onResetGrid,
   onSnapGrid,
-  recommendedGrid,
+  recommendedGrid: _recommendedGrid,
   samplingDiagnostics,
   disabled = false,
 }) => {
@@ -341,7 +348,8 @@ export const TransientGridControls: React.FC<TransientGridControlsProps> = ({
           )}
 
           {/* Sampling diagnostics */}
-          {samplingDiagnostics && samplingDiagnostics.fastCycleResolutionK !== null && (
+          {samplingDiagnostics &&
+            (samplingDiagnostics.fastCycleResolutionK ?? samplingDiagnostics.kFast) != null && (
             <div
               data-testid="sampling-diagnostics-card"
               style={{
@@ -353,58 +361,71 @@ export const TransientGridControls: React.FC<TransientGridControlsProps> = ({
                 fontSize: "11px",
               }}
             >
-              <div style={{ display: "flex", gap: "6px", marginBottom: "4px", flexWrap: "wrap" }}>
-                <span
-                  style={{
-                    padding: "2px 6px",
-                    borderRadius: "3px",
-                    background:
-                      samplingDiagnostics.fastCycleResolutionK >= 25
-                        ? "rgba(16, 185, 129, 0.2)"
-                        : samplingDiagnostics.fastCycleResolutionK >= 10
-                        ? "rgba(245, 158, 11, 0.2)"
-                        : "rgba(239, 68, 68, 0.2)",
-                    color:
-                      samplingDiagnostics.fastCycleResolutionK >= 25
-                        ? "#10B981"
-                        : samplingDiagnostics.fastCycleResolutionK >= 10
-                        ? "#F59E0B"
-                        : "#EF4444",
-                    fontWeight: 600,
-                    fontSize: "10px",
-                  }}
-                >
-                  K: {samplingDiagnostics.fastCycleResolutionK.toFixed(1)} (Fast-wave)
-                </span>
+              {(() => {
+                const kVal = samplingDiagnostics.fastCycleResolutionK ?? samplingDiagnostics.kFast ?? null;
+                const mVal = samplingDiagnostics.slowWaveCyclesObserved ?? samplingDiagnostics.mSlow ?? null;
+                const msg = samplingDiagnostics.diagnosticMessage ?? samplingDiagnostics.message ?? "";
+                return (
+                  <>
+                    <div style={{ display: "flex", gap: "6px", marginBottom: "4px", flexWrap: "wrap" }}>
+                      {kVal !== null && (
+                        <span
+                          style={{
+                            padding: "2px 6px",
+                            borderRadius: "3px",
+                            background:
+                              kVal >= 25
+                                ? "rgba(16, 185, 129, 0.2)"
+                                : kVal >= 10
+                                ? "rgba(245, 158, 11, 0.2)"
+                                : "rgba(239, 68, 68, 0.2)",
+                            color:
+                              kVal >= 25
+                                ? "#10B981"
+                                : kVal >= 10
+                                ? "#F59E0B"
+                                : "#EF4444",
+                            fontWeight: 600,
+                            fontSize: "10px",
+                          }}
+                        >
+                          K: {kVal.toFixed(1)} (Fast-wave)
+                        </span>
+                      )}
 
-                {samplingDiagnostics.slowWaveCyclesObserved !== null && (
-                  <span
-                    style={{
-                      padding: "2px 6px",
-                      borderRadius: "3px",
-                      background:
-                        samplingDiagnostics.slowWaveCyclesObserved >= 5
-                          ? "rgba(16, 185, 129, 0.2)"
-                          : samplingDiagnostics.slowWaveCyclesObserved >= 1
-                          ? "rgba(245, 158, 11, 0.2)"
-                          : "rgba(239, 68, 68, 0.2)",
-                      color:
-                        samplingDiagnostics.slowWaveCyclesObserved >= 5
-                          ? "#10B981"
-                          : samplingDiagnostics.slowWaveCyclesObserved >= 1
-                          ? "#F59E0B"
-                          : "#EF4444",
-                      fontWeight: 600,
-                      fontSize: "10px",
-                    }}
-                  >
-                    M: {samplingDiagnostics.slowWaveCyclesObserved.toFixed(1)} cycles (Slow-wave)
-                  </span>
-                )}
-              </div>
-              <div style={{ color: "var(--text-secondary, #aaa)", lineHeight: "1.3" }}>
-                {samplingDiagnostics.diagnosticMessage}
-              </div>
+                      {mVal !== null && (
+                        <span
+                          style={{
+                            padding: "2px 6px",
+                            borderRadius: "3px",
+                            background:
+                              mVal >= 5
+                                ? "rgba(16, 185, 129, 0.2)"
+                                : mVal >= 1
+                                ? "rgba(245, 158, 11, 0.2)"
+                                : "rgba(239, 68, 68, 0.2)",
+                            color:
+                              mVal >= 5
+                                ? "#10B981"
+                                : mVal >= 1
+                                ? "#F59E0B"
+                                : "#EF4444",
+                            fontWeight: 600,
+                            fontSize: "10px",
+                          }}
+                        >
+                          M: {mVal.toFixed(1)} cycles (Slow-wave)
+                        </span>
+                      )}
+                    </div>
+                    {msg && (
+                      <div style={{ color: "var(--text-secondary, #aaa)", lineHeight: "1.3" }}>
+                        {msg}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           )}
 

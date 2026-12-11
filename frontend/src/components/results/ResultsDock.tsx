@@ -1,9 +1,7 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { CircuitDocument } from "../../types/circuit";
 import type { UseSimulationReturn } from "../../hooks/useSimulation";
-import type { RawTransientResult } from "../../types/measurements";
 import type { DockPosition } from "../../utils/workspacePreferences";
-import { DEFAULT_COLORS, WaveformPlot, type WaveformTrace } from "./WaveformPlot";
 import { ResultsOverviewTab } from "./ResultsOverviewTab";
 import { ResultsTableTab } from "./ResultsTableTab";
 import { PhasorTableTab } from "./PhasorTableTab";
@@ -12,7 +10,6 @@ import { DiagnosticsTab } from "./DiagnosticsTab";
 export type ResultsTabId =
   | "overview"
   | "table"
-  | "waveforms"
   | "phasors"
   | "diagnostics";
 
@@ -21,11 +18,8 @@ export interface ResultsDockProps {
   circuit: CircuitDocument;
   className?: string;
   dockPosition?: DockPosition;
-  onToggleDockPosition?: () => void;
   isCollapsed?: boolean;
   onToggleCollapse?: () => void;
-  isMaximized?: boolean;
-  onToggleMaximize?: () => void;
   dockHeight?: number;
   dockWidth?: number;
 }
@@ -35,34 +29,21 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
   circuit,
   className = "",
   dockPosition = "bottom",
-  onToggleDockPosition,
   isCollapsed: isCollapsedProp,
   onToggleCollapse,
-  isMaximized: isMaximizedProp,
-  onToggleMaximize,
   dockHeight = 300,
   dockWidth = 380,
 }) => {
   const [internalCollapsed, setInternalCollapsed] = useState<boolean>(true);
-  const [internalMaximized, setInternalMaximized] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<ResultsTabId>("overview");
 
   const isCollapsed = isCollapsedProp !== undefined ? isCollapsedProp : internalCollapsed;
-  const isMaximized = isMaximizedProp !== undefined ? isMaximizedProp : internalMaximized;
 
   const handleToggleCollapse = () => {
     if (onToggleCollapse) {
       onToggleCollapse();
     } else {
       setInternalCollapsed((prev) => !prev);
-    }
-  };
-
-  const handleToggleMaximize = () => {
-    if (onToggleMaximize) {
-      onToggleMaximize();
-    } else {
-      setInternalMaximized((prev) => !prev);
     }
   };
 
@@ -77,77 +58,15 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
         handleToggleCollapse();
       }
       // Select the most natural tab for the analysis mode
-      if (simulation.snapshot.mode === "transient") {
-        setActiveTab("waveforms");
-      } else if (simulation.snapshot.mode === "ac") {
+      if (simulation.snapshot.mode === "ac") {
         setActiveTab("phasors");
+      } else if (simulation.snapshot.mode === "transient") {
+        setActiveTab("overview");
       } else {
         setActiveTab("table");
       }
     }
   }, [simulation.status, simulation.snapshot?.runId]);
-
-  // Extract transient waveform traces safely without mutation
-  const { timePoints, waveformTraces } = useMemo(() => {
-    if (!simulation.snapshot || simulation.snapshot.mode !== "transient") {
-      return { timePoints: [] as number[], waveformTraces: [] as WaveformTrace[] };
-    }
-
-    // Try extracting from raw result first, or fallback to snapshot
-    const rawTransient = simulation.latestResult?.result as
-      | RawTransientResult
-      | undefined;
-    let tPoints: readonly number[] = [];
-
-    if (rawTransient?.time_points && Array.isArray(rawTransient.time_points)) {
-      tPoints = rawTransient.time_points;
-    } else {
-      // Find from first waveform measurement in snapshot
-      for (const meas of Object.values(simulation.snapshot.nodeVoltages)) {
-        if (meas.kind === "waveform") {
-          tPoints = meas.timePoints;
-          break;
-        }
-      }
-    }
-
-    const traces: WaveformTrace[] = [];
-    let colorIdx = 0;
-
-    // Node voltages
-    for (const [nodeId, meas] of Object.entries(simulation.snapshot.nodeVoltages)) {
-      if (meas.kind === "waveform") {
-        const isGround = simulation.snapshot.connectivity.nodes[nodeId]?.is_ground;
-        traces.push({
-          id: `node_v_${nodeId}`,
-          label: isGround ? `V(${nodeId}) [GND]` : `V(${nodeId})`,
-          color: DEFAULT_COLORS[colorIdx % DEFAULT_COLORS.length]!,
-          values: meas.values,
-          unit: "V",
-        });
-        colorIdx++;
-      }
-    }
-
-    // Branch currents
-    for (const [compId, meas] of Object.entries(
-      simulation.snapshot.branchCurrents,
-    )) {
-      if (meas.kind === "waveform") {
-        const comp = circuit.components.find((c) => c.id === compId);
-        traces.push({
-          id: `branch_i_${compId}`,
-          label: `I(${comp?.designator ?? compId})`,
-          color: DEFAULT_COLORS[colorIdx % DEFAULT_COLORS.length]!,
-          values: meas.values,
-          unit: "A",
-        });
-        colorIdx++;
-      }
-    }
-
-    return { timePoints: tPoints, waveformTraces: traces };
-  }, [simulation.snapshot, simulation.latestResult, circuit.components]);
 
   const diagnosticsCount =
     (simulation.validation?.diagnostics?.length ?? 0) +
@@ -201,21 +120,21 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
         isBottom ? "w-full border-t" : "h-full border-l"
       } border-[var(--border-subtle)] ${className}`}
       style={{
-        height: isBottom ? (isCollapsed ? 38 : isMaximized ? "100%" : dockHeight) : "100%",
-        width: !isBottom ? (isCollapsed ? 38 : isMaximized ? "100%" : dockWidth) : "100%",
+        height: isBottom ? (isCollapsed ? 38 : dockHeight) : "100%",
+        width: !isBottom ? (isCollapsed ? 38 : dockWidth) : "100%",
         backgroundColor: "var(--bg-elevated)",
       }}
     >
       {/* Dock Bar / Header */}
       <div className="h-[38px] px-3 flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-main)] text-xs shrink-0">
         {/* Left: Collapsed toggle, Mode, and Tabs */}
-        <div className="flex items-center gap-2 overflow-x-auto">
+        <div className="flex items-center gap-2 overflow-x-auto whitespace-nowrap min-w-0">
           {/* Expand/Collapse Button */}
           <button
             type="button"
             onClick={handleToggleCollapse}
             data-testid="results-dock-toggle"
-            className="flex items-center gap-1.5 px-2 py-1 rounded hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] font-medium transition-colors"
+            className="flex items-center gap-1.5 px-2 py-1 rounded hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] font-medium transition-colors shrink-0"
             title={isCollapsed ? "Expand Results Dock" : "Collapse Results Dock"}
             aria-expanded={!isCollapsed}
           >
@@ -234,13 +153,13 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
                 <polyline points="9 18 15 12 9 6" />
               )}
             </svg>
-            <span className="font-semibold text-[11px] tracking-wide">
+            <span className="font-semibold text-[11px] tracking-wide whitespace-nowrap">
               SIMULATION RESULTS
             </span>
           </button>
 
           {/* Mode Pill */}
-          <span className="px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+          <span className="px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] shrink-0 whitespace-nowrap">
             {mode}
           </span>
 
@@ -248,7 +167,7 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
           {simulation.isStale && hasResults && (
             <span
               data-testid="stale-pill"
-              className="px-2 py-0.5 rounded text-[10px] font-medium bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center gap-1"
+              className="px-2 py-0.5 rounded text-[10px] font-medium bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center gap-1 shrink-0 whitespace-nowrap"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
               Stale
@@ -257,12 +176,12 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
 
           {/* Tabs (visible when expanded) */}
           {!isCollapsed && (
-            <div className="flex items-center gap-1 ml-2 pl-2 border-l border-[var(--border-subtle)]">
+            <div className="flex items-center gap-1 ml-2 pl-2 border-l border-[var(--border-subtle)] whitespace-nowrap">
               <button
                 type="button"
                 onClick={() => setActiveTab("overview")}
                 data-testid="tab-overview"
-                className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors ${
+                className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap ${
                   activeTab === "overview"
                     ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm font-semibold"
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/50"
@@ -275,7 +194,7 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
                 type="button"
                 onClick={() => setActiveTab("table")}
                 data-testid="tab-table"
-                className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors ${
+                className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap ${
                   activeTab === "table"
                     ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm font-semibold"
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/50"
@@ -286,22 +205,9 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
 
               <button
                 type="button"
-                onClick={() => setActiveTab("waveforms")}
-                data-testid="tab-waveforms"
-                className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors ${
-                  activeTab === "waveforms"
-                    ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm font-semibold"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/50"
-                }`}
-              >
-                Waveforms
-              </button>
-
-              <button
-                type="button"
                 onClick={() => setActiveTab("phasors")}
                 data-testid="tab-phasors"
-                className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors ${
+                className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap ${
                   activeTab === "phasors"
                     ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm font-semibold"
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/50"
@@ -314,7 +220,7 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
                 type="button"
                 onClick={() => setActiveTab("diagnostics")}
                 data-testid="tab-diagnostics"
-                className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors flex items-center gap-1.5 ${
+                className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap ${
                   activeTab === "diagnostics"
                     ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm font-semibold"
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/50"
@@ -338,7 +244,7 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
         </div>
 
         {/* Right: Status badge, Run/Cancel controls */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
           {/* Status Indicator */}
           {inFlight ? (
             <div className="flex items-center gap-1.5 text-sky-400 font-medium text-[11px]">
@@ -400,57 +306,8 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
             </button>
           )}
 
-          {/* Position Toggle Button */}
-          {onToggleDockPosition && (
-            <button
-              type="button"
-              onClick={onToggleDockPosition}
-              data-testid="dock-position-toggle"
-              title={dockPosition === "bottom" ? "Dock to Right" : "Dock to Bottom"}
-              aria-label={dockPosition === "bottom" ? "Dock to Right" : "Dock to Bottom"}
-              className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
-            >
-              {dockPosition === "bottom" ? (
-                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="3" y="3" width="18" height="18" rx="2" />
-                  <line x1="15" y1="3" x2="15" y2="21" />
-                </svg>
-              ) : (
-                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="3" y="3" width="18" height="18" rx="2" />
-                  <line x1="3" y1="15" x2="21" y2="15" />
-                </svg>
-              )}
-            </button>
-          )}
 
-          {/* Maximize / Restore Button */}
-          {onToggleMaximize && !isCollapsed && (
-            <button
-              type="button"
-              onClick={handleToggleMaximize}
-              data-testid="dock-maximize-toggle"
-              title={isMaximized ? "Restore Results Dock" : "Maximize Results Dock"}
-              aria-label={isMaximized ? "Restore Results Dock" : "Maximize Results Dock"}
-              className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
-            >
-              {isMaximized ? (
-                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="4 14 10 14 10 20" />
-                  <polyline points="20 10 14 10 14 4" />
-                  <line x1="14" y1="10" x2="21" y2="3" />
-                  <line x1="3" y1="21" x2="10" y2="14" />
-                </svg>
-              ) : (
-                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="15 3 21 3 21 9" />
-                  <polyline points="9 21 3 21 3 15" />
-                  <line x1="21" y1="3" x2="14" y2="10" />
-                  <line x1="3" y1="21" x2="10" y2="14" />
-                </svg>
-              )}
-            </button>
-          )}
+
 
           {/* Minimize / Expand Icon Button */}
           <button
@@ -499,7 +356,7 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
           )}
 
           {/* Active Tab Content */}
-          <div className="w-full h-full">
+          <div className="w-full h-full flex flex-col min-h-0 overflow-hidden">
             {activeTab === "overview" && (
               <ResultsOverviewTab
                 status={simulation.status}
@@ -523,14 +380,6 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
               <ResultsTableTab
                 snapshot={simulation.snapshot}
                 circuit={circuit}
-              />
-            )}
-
-            {activeTab === "waveforms" && (
-              <WaveformPlot
-                timePoints={timePoints}
-                traces={waveformTraces}
-                height={220}
               />
             )}
 

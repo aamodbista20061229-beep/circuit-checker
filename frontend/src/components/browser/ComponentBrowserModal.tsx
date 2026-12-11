@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { COMPONENT_CATALOG } from "../../data/componentCatalog";
 import { ComponentCatalogItem, ComponentType } from "../../types/workspace";
 import { SchematicSymbol } from "../symbols/SchematicSymbols";
+import { MathFormattedText } from "../../utils/mathTypography";
 import "./ComponentBrowserModal.css";
 
 export interface ComponentBrowserModalProps {
@@ -29,6 +30,7 @@ const SHORTCUT_TO_TYPE: Record<string, ComponentType> = {
   "5": "AC_VOLTAGE_SOURCE",
   "6": "DC_CURRENT_SOURCE",
   "7": "AC_CURRENT_SOURCE",
+  "8": "SWITCH",
   "0": "GROUND",
 };
 
@@ -40,6 +42,7 @@ const TYPE_TO_SHORTCUT: Record<ComponentType, string> = {
   AC_VOLTAGE_SOURCE: "5",
   DC_CURRENT_SOURCE: "6",
   AC_CURRENT_SOURCE: "7",
+  SWITCH: "8",
   GROUND: "0",
 };
 
@@ -389,6 +392,7 @@ export const ComponentBrowserModal: React.FC<ComponentBrowserModalProps> = ({
                   key={item.id}
                   role="option"
                   aria-selected={isSelected}
+                  aria-label={item.name}
                   className={`component-browser-item ${isHighlighted ? "highlighted" : ""} ${isSelected ? "selected" : ""}`}
                   onClick={() => handleSelect(item)}
                   onMouseEnter={() => setHighlightedIndex(index)}
@@ -407,7 +411,9 @@ export const ComponentBrowserModal: React.FC<ComponentBrowserModalProps> = ({
                     {isSelected && (
                       <span className="component-browser-active-badge">Active</span>
                     )}
-                    <span className="component-browser-type-badge">{item.prefix}</span>
+                    <span className="component-browser-type-badge">
+                      <MathFormattedText text={item.prefix} />
+                    </span>
                     {shortcut && (
                       <span className="component-browser-shortcut-badge" title={`Shortcut: ${shortcut}`}>
                         {shortcut}

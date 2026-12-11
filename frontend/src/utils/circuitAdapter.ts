@@ -31,6 +31,7 @@ const CATALOG_TO_BACKEND: Record<ComponentType, BackendComponentType> = {
   AC_VOLTAGE_SOURCE: "ac_voltage_source",
   DC_CURRENT_SOURCE: "dc_current_source",
   AC_CURRENT_SOURCE: "ac_current_source",
+  SWITCH: "switch",
   GROUND: "ground",
 };
 
@@ -42,6 +43,7 @@ const BACKEND_TO_CATALOG: Record<BackendComponentType, ComponentType> = {
   ac_voltage_source: "AC_VOLTAGE_SOURCE",
   dc_current_source: "DC_CURRENT_SOURCE",
   ac_current_source: "AC_CURRENT_SOURCE",
+  switch: "SWITCH",
   ground: "GROUND",
 };
 
@@ -53,6 +55,7 @@ const PREFIX_MAP: Record<BackendComponentType, string> = {
   ac_voltage_source: "VAC",
   dc_current_source: "I",
   ac_current_source: "IAC",
+  switch: "SW",
   ground: "GND",
 };
 
@@ -205,6 +208,8 @@ export function createDefaultComponent(
       return { id, designator, type: "dc_current_source", parameters: { current: 0.01 }, terminals: twoTerms, visual };
     case "ac_current_source":
       return { id, designator, type: "ac_current_source", parameters: { amplitude: 0.01, frequency: initialAcFreq, phase_deg: 0, dc_offset: 0 }, terminals: twoTerms, visual };
+    case "switch":
+      return { id, designator, type: "switch", parameters: { initial_state: "open", events: [] }, terminals: twoTerms, visual };
   }
 }
 
@@ -238,6 +243,12 @@ export function componentToDisplayParams(comp: CircuitComponent): ComponentParam
       };
     case "ground":
       return { value: 0, unit: "V" };
+    case "switch":
+      return {
+        value: comp.parameters.initial_state === "closed" ? 1 : 0,
+        unit: "",
+        switchEvents: comp.parameters.events ?? [],
+      };
   }
 }
 
@@ -283,6 +294,15 @@ export function applyDisplayParamsToComponent(
       };
     case "ground":
       return comp;
+    case "switch":
+      return {
+        ...comp,
+        parameters: {
+          ...comp.parameters,
+          initial_state: display.value > 0.5 ? "closed" : "open",
+          events: display.switchEvents ?? comp.parameters.events ?? [],
+        },
+      };
   }
 }
 

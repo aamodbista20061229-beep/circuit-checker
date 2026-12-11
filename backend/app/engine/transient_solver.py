@@ -113,6 +113,10 @@ def _solve_initial_t0(
         ctype = elem.component_type
         if ctype == ComponentType.RESISTOR:
             _stamp_conductance(A, n0, n1, 1.0 / elem.parameters["resistance"])
+        elif ctype == ComponentType.SWITCH:
+            is_closed = elem.parameters.get("initial_state", 0.0) >= 0.5
+            if is_closed:
+                _stamp_conductance(A, n0, n1, 1e6)
         elif ctype in (ComponentType.DC_CURRENT_SOURCE, ComponentType.AC_CURRENT_SOURCE):
             i_val = _eval_source_at(elem, 0.0)
             if n0 > 0:
@@ -148,6 +152,9 @@ def _solve_initial_t0(
         ctype = elem.component_type
         if ctype == ComponentType.RESISTOR:
             comp_i_0[elem.component_id] = v_comp / elem.parameters["resistance"]
+        elif ctype == ComponentType.SWITCH:
+            is_closed = elem.parameters.get("initial_state", 0.0) >= 0.5
+            comp_i_0[elem.component_id] = v_comp * (1e6 if is_closed else 0.0)
         elif ctype == ComponentType.CAPACITOR:
             v_c_prev[elem.component_id] = v_comp
             comp_i_0[elem.component_id] = sol[branch_idx[elem.component_id]]
@@ -214,21 +221,51 @@ def solve_transient(
     A: list[list[float]] = [[0.0] * size for _ in range(size)]
     branch_idx = {e.component_id: num_nodes + i for i, e in enumerate(branch_comps)}
 
-    for elem in netlist.elements:
-        n0, n1 = elem.nodes
-        ctype = elem.component_type
-        if ctype == ComponentType.RESISTOR:
-            _stamp_conductance(A, n0, n1, 1.0 / elem.parameters["resistance"])
-        elif ctype == ComponentType.CAPACITOR:
-            _stamp_conductance(A, n0, n1, elem.parameters["capacitance"] / t_step_s)
-        elif ctype == ComponentType.INDUCTOR:
-            _stamp_conductance(A, n0, n1, t_step_s / elem.parameters["inductance"])
-        elif ctype in v_branch_types:
-            _stamp_voltage_constraint(A, n0, n1, branch_idx[elem.component_id])
+    def _build_mna_matrix(switch_states: dict[str, bool]) -> list[list[float]]:
+        mat = [[0.0] * size for _ in range(size)]
+        for elem in netlist.elements:
+            n0, n1 = elem.nodes
+            ctype = elem.component_type
+            if ctype == ComponentType.RESISTOR:
+                _stamp_conductance(mat, n0, n1, 1.0 / elem.parameters["resistance"])
+            elif ctype == ComponentType.SWITCH:
+                if switch_states.get(elem.component_id, False):
+                    _stamp_conductance(mat, n0, n1, 1e6)
+            elif ctype == ComponentType.CAPACITOR:
+                _stamp_conductance(mat, n0, n1, elem.parameters["capacitance"] / t_step_s)
+            elif ctype == ComponentType.INDUCTOR:
+                _stamp_conductance(mat, n0, n1, t_step_s / elem.parameters["inductance"])
+            elif ctype in v_branch_types:
+                _stamp_voltage_constraint(mat, n0, n1, branch_idx[elem.component_id])
+        return mat
+
+    current_switch_states = {
+        e.component_id: (e.parameters.get("initial_state", 0.0) >= 0.5)
+        for e in netlist.elements
+        if e.component_type == ComponentType.SWITCH
+    }
+    A = _build_mna_matrix(current_switch_states)
 
     # Time-stepping loop k = 1 .. num_steps
     for step in range(1, num_steps + 1):
         t = time_points[step]
+
+        # Check if any switch state changes at time t
+        matrix_changed = False
+        for elem in netlist.elements:
+            if elem.component_type == ComponentType.SWITCH and elem.switch_events:
+                # Find latest event time <= t (with small floating tolerance)
+                state = elem.parameters.get("initial_state", 0.0) >= 0.5
+                for ev in elem.switch_events:
+                    if ev.time_s <= t + 1e-12:
+                        state = (ev.target_state == "closed")
+                if state != current_switch_states[elem.component_id]:
+                    current_switch_states[elem.component_id] = state
+                    matrix_changed = True
+
+        if matrix_changed:
+            A = _build_mna_matrix(current_switch_states)
+
         z: list[float] = [0.0] * size
 
         for elem in netlist.elements:
@@ -270,6 +307,9 @@ def solve_transient(
             ctype = elem.component_type
             if ctype == ComponentType.RESISTOR:
                 i_comp = v_comp / elem.parameters["resistance"]
+            elif ctype == ComponentType.SWITCH:
+                is_closed = current_switch_states.get(elem.component_id, False)
+                i_comp = v_comp * (1e6 if is_closed else 0.0)
             elif ctype == ComponentType.CAPACITOR:
                 g_c = elem.parameters["capacitance"] / t_step_s
                 i_comp = g_c * (v_comp - v_c_prev[elem.component_id])

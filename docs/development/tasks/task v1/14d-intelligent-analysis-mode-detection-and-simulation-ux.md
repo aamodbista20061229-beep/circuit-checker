@@ -8,7 +8,7 @@
   - `docs/details/b Frontend Description.md` §4 (Analysis Mode Switcher & Execution Status)
   - `docs/details/c SYSTEM ARCHITECTURE.md` §11 (Stateless Simulation API)
   - `docs/details/d CORE ENGINE DESIGN.md` §5–§7 (DC, AC, and Transient analysis solvers)
-- **Status**: Not started
+- **Status**: Completed
 - **Dependencies**: Tasks 01–14, Task 14C (completed)
 
 ---

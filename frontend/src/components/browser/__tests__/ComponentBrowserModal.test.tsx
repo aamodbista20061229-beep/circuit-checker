@@ -45,8 +45,8 @@ describe("ComponentBrowserModal", () => {
     expect(dialog).toBeDefined();
     expect(dialog.getAttribute("aria-label")).toBe("Component Browser");
 
-    // All 8 components should be present
-    expect(COMPONENT_CATALOG.length).toBe(8);
+    // All 9 components should be present (including SPST switch)
+    expect(COMPONENT_CATALOG.length).toBe(9);
     for (const item of COMPONENT_CATALOG) {
       expect(screen.getByTestId(`component-card-${item.id}`)).toBeDefined();
       expect(screen.getByText(item.name)).toBeDefined();
@@ -95,7 +95,7 @@ describe("ComponentBrowserModal", () => {
     // Return to All
     const allBtn = screen.getByTestId("category-chip-all");
     fireEvent.click(allBtn);
-    expect(screen.getAllByRole("option").length).toBe(8);
+    expect(screen.getAllByRole("option").length).toBe(9);
   });
 
   it("filters components by search query (prefix, type, keyword, name)", () => {
@@ -147,7 +147,7 @@ describe("ComponentBrowserModal", () => {
     const clearBtn = screen.getByRole("button", { name: /Clear search/i });
     fireEvent.click(clearBtn);
 
-    expect(screen.getAllByRole("option").length).toBe(8);
+    expect(screen.getAllByRole("option").length).toBe(9);
   });
 
   it("selects component on card click, invoking onSelectComponent and onClose", () => {

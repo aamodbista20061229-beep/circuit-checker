@@ -60,6 +60,18 @@ def assemble_dc_mna(netlist: CanonicalNetlist) -> MNASystem:
                 A[n0 - 1][n1 - 1] -= g
                 A[n1 - 1][n0 - 1] -= g
 
+        elif ctype == ComponentType.SWITCH:
+            is_closed = elem.parameters.get("initial_state", 0.0) >= 0.5
+            g = 1e6 if is_closed else 0.0  # R_on = 1 uOhm when closed, 0 when open
+            if g > 0.0:
+                if n0 > 0:
+                    A[n0 - 1][n0 - 1] += g
+                if n1 > 0:
+                    A[n1 - 1][n1 - 1] += g
+                if n0 > 0 and n1 > 0:
+                    A[n0 - 1][n1 - 1] -= g
+                    A[n1 - 1][n0 - 1] -= g
+
         elif ctype in (ComponentType.DC_CURRENT_SOURCE, ComponentType.AC_CURRENT_SOURCE):
             i_dc = (
                 elem.parameters["current"]

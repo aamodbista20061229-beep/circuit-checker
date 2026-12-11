@@ -90,6 +90,14 @@ export const SYMBOL_GEOMETRY: Record<ComponentType, SymbolGeometry> = {
       { x: TWO_TERMINAL_WIDTH, y: TWO_TERMINAL_MID_Y },
     ],
   },
+  SWITCH: {
+    viewBoxWidth: TWO_TERMINAL_WIDTH,
+    viewBoxHeight: TWO_TERMINAL_HEIGHT,
+    leads: [
+      { x: 0, y: TWO_TERMINAL_MID_Y },
+      { x: TWO_TERMINAL_WIDTH, y: TWO_TERMINAL_MID_Y },
+    ],
+  },
   GROUND: {
     viewBoxWidth: GROUND_WIDTH,
     viewBoxHeight: GROUND_HEIGHT,
@@ -238,6 +246,27 @@ export const GroundSymbol: React.FC<SymbolProps> = ({
   </SymbolFrame>
 );
 
+export const SwitchSymbol: React.FC<SymbolProps & { isClosed?: boolean }> = ({
+  className = "w-12 h-7",
+  strokeColor = "currentColor",
+  isClosed = false,
+}) => (
+  <SymbolFrame type="SWITCH" className={className} strokeColor={strokeColor}>
+    {/* Left lead */}
+    <line x1={0} y1={20} x2={28} y2={20} />
+    <circle cx={28} cy={20} r={2.5} fill="none" strokeWidth="1.8" />
+    {/* Right lead */}
+    <circle cx={52} cy={20} r={2.5} fill="none" strokeWidth="1.8" />
+    <line x1={52} y1={20} x2={80} y2={20} />
+    {/* Switch arm: inclined if open, bridging if closed */}
+    {isClosed ? (
+      <line x1={28} y1={20} x2={52} y2={20} strokeWidth="2" />
+    ) : (
+      <line x1={28} y1={20} x2={50} y2={10} strokeWidth="2" />
+    )}
+  </SymbolFrame>
+);
+
 export const SchematicSymbol: React.FC<{
   type: ComponentType;
   className?: string;
@@ -260,6 +289,8 @@ export const SchematicSymbol: React.FC<{
       return <ACCurrentSourceSymbol className={className} strokeColor={strokeColor} />;
     case "GROUND":
       return <GroundSymbol className={className} strokeColor={strokeColor} />;
+    case "SWITCH":
+      return <SwitchSymbol className={className} strokeColor={strokeColor} />;
     default:
       return null;
   }

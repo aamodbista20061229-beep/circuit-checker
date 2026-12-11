@@ -97,9 +97,8 @@ describe("Wire Tool (L) and Ground Placement Integration", () => {
   it("places Ground and snaps with terminal indicator", () => {
     const { container } = render(<App />);
 
-    // Click Ground in component library to arm placement
-    const groundBtn = screen.getByRole("button", { name: /reference ground/i });
-    fireEvent.click(groundBtn);
+    // Press 0 to arm ground placement
+    fireEvent.keyDown(window, { key: "0" });
 
     // Hover canvas main: snap indicator appears
     const main = container.querySelector("main");
@@ -122,9 +121,8 @@ describe("Wire Tool (L) and Ground Placement Integration", () => {
     const pane = container.querySelector(".react-flow__pane");
     expect(pane).not.toBeNull();
 
-    // Place Resistor 1
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
+    // Place Resistor 1 via shortcut 1
+    fireEvent.keyDown(window, { key: "1" });
     fireEvent.click(pane!, { clientX: 100, clientY: 100 });
 
     // Place Resistor 2 (persistent placement mode remains active until dismissed)

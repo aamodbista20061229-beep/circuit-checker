@@ -57,18 +57,22 @@ describe("Escape Coordinator and Global Shortcuts Integration", () => {
   it("does not open ComponentBrowserModal with 'P' or '/' when an input element is focused", () => {
     render(<App />);
 
-    // Focus sidebar search input
-    const sidebarSearch = screen.getByPlaceholderText(/search components/i);
-    sidebarSearch.focus();
-    expect(document.activeElement).toBe(sidebarSearch);
+    // Create a dummy focused input on the page to test input-focus suppression
+    const testInput = document.createElement("input");
+    testInput.setAttribute("type", "text");
+    document.body.appendChild(testInput);
+    testInput.focus();
+    expect(document.activeElement).toBe(testInput);
 
-    // Press 'P' while typing in search
-    fireEvent.keyDown(sidebarSearch, { key: "P" });
+    // Press 'P' while typing in an input
+    fireEvent.keyDown(testInput, { key: "P" });
     expect(screen.queryByRole("dialog", { name: "Component Browser" })).toBeNull();
 
-    // Press '/' while typing in search
-    fireEvent.keyDown(sidebarSearch, { key: "/" });
+    // Press '/' while typing in an input
+    fireEvent.keyDown(testInput, { key: "/" });
     expect(screen.queryByRole("dialog", { name: "Component Browser" })).toBeNull();
+
+    document.body.removeChild(testInput);
   });
 
   it("Escape priority: modal closes before other elements on Escape", () => {

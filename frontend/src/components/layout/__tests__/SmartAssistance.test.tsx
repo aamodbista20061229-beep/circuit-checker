@@ -152,8 +152,11 @@ describe("Layout Presets, Persistence & Smart Assistance (Phases 5 & 6)", () => 
     expect(pane).not.toBeNull();
 
     // 2. Component placement still snaps to established 20px grid
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
+    // Open component browser via toolbar button
+    const openBrowserBtn = screen.getByTestId("toolbar-open-component-browser");
+    fireEvent.click(openBrowserBtn);
+    const resistorCard = screen.getByTestId("component-card-RESISTOR");
+    fireEvent.click(resistorCard);
 
     // Verify visual convenience guides (snap indicator, alignment crosshairs) are hidden
     fireEvent.pointerMove(main!, { clientX: 147, clientY: 123 });
@@ -168,9 +171,8 @@ describe("Layout Presets, Persistence & Smart Assistance (Phases 5 & 6)", () => 
     // Cancel placement mode
     fireEvent.keyDown(window, { key: "Escape" });
 
-    // 3. Ground placement remains available
-    const groundBtn = screen.getByRole("button", { name: /reference ground/i });
-    fireEvent.click(groundBtn);
+    // 3. Ground placement remains available (press shortcut 0)
+    fireEvent.keyDown(window, { key: "0" });
 
     // Placing Ground: clicking pane places Ground node
     fireEvent.click(pane!, { clientX: 200, clientY: 200 });

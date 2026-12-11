@@ -40,6 +40,9 @@ def solve_dc(netlist: CanonicalNetlist) -> DCAnalysisResult:
 
         if ctype == ComponentType.RESISTOR:
             i_comp = v_comp / elem.parameters["resistance"]
+        elif ctype == ComponentType.SWITCH:
+            is_closed = elem.parameters.get("initial_state", 0.0) >= 0.5
+            i_comp = v_comp * (1e6 if is_closed else 0.0)
         elif ctype == ComponentType.CAPACITOR:
             i_comp = 0.0
         elif ctype == ComponentType.DC_CURRENT_SOURCE:

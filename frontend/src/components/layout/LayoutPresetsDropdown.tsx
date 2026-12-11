@@ -57,8 +57,8 @@ export const LayoutPresetsDropdown: React.FC<LayoutPresetsDropdownProps> = ({
   return (
     <div ref={dropdownRef} className={`relative inline-block text-left ${className}`}>
       <Tooltip
-        content="Workspace Layout Presets"
-        subtitle="Quickly arrange sidebar, canvas, and results dock"
+        content="Workspace Layout"
+        subtitle={`Current: ${activeLabel}`}
       >
         <button
           type="button"
@@ -67,39 +67,27 @@ export const LayoutPresetsDropdown: React.FC<LayoutPresetsDropdownProps> = ({
           aria-haspopup="menu"
           aria-expanded={isOpen}
           aria-label={`Layout Presets: Current is ${activeLabel}`}
-          className="flex items-center gap-1.5 h-8 px-2.5 rounded-[var(--radius-control)] border text-[12px] font-medium transition-colors select-none cb-interactive-surface"
+          className="flex items-center justify-center w-7 h-7 rounded-[var(--radius-control)] border text-[11px] transition-colors select-none cb-interactive-surface"
           style={{
-            backgroundColor: "var(--bg-elevated)",
-            borderColor: "var(--border-subtle)",
+            backgroundColor: isOpen ? "var(--bg-elevated)" : "transparent",
+            borderColor: isOpen ? "var(--border-strong)" : "var(--border-subtle)",
             color: "var(--text-primary)",
           }}
         >
-          {/* Layout Icon */}
+          {/* Minimal VS Codium / Figma layout icon */}
           <svg
-            className="w-3.5 h-3.5 shrink-0"
-            style={{ color: "var(--accent-primary)" }}
+            className="w-3.5 h-3.5"
+            style={{ color: "var(--text-secondary)" }}
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
-            strokeWidth="2"
+            strokeWidth="1.75"
             strokeLinecap="round"
             strokeLinejoin="round"
           >
             <rect x="3" y="3" width="18" height="18" rx="2" />
-            <line x1="3" y1="9" x2="21" y2="9" />
-            <line x1="9" y1="21" x2="9" y2="9" />
-          </svg>
-          <span className="hidden xl:inline">{activeLabel}</span>
-          <svg
-            className={`w-3 h-3 text-[var(--text-muted)] transition-transform duration-150 ${
-              isOpen ? "rotate-180" : "rotate-0"
-            }`}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-          >
-            <polyline points="6 9 12 15 18 9" />
+            <line x1="9" y1="3" x2="9" y2="21" />
+            <line x1="16" y1="3" x2="16" y2="21" />
           </svg>
         </button>
       </Tooltip>
@@ -110,13 +98,14 @@ export const LayoutPresetsDropdown: React.FC<LayoutPresetsDropdownProps> = ({
           aria-orientation="vertical"
           aria-label="Workspace Layout Options"
           data-testid="layout-presets-menu"
-          className="absolute right-0 mt-1 w-64 rounded-[var(--radius-panel)] border shadow-xl z-50 p-1.5 space-y-1 select-none animate-in fade-in zoom-in-95 duration-100"
+          data-popover="layout-presets-popover"
+          className="absolute right-0 mt-1 w-60 rounded-[var(--radius-panel)] border shadow-xl z-50 p-1.5 space-y-1 select-none animate-in fade-in zoom-in-95 duration-100"
           style={{
             backgroundColor: "var(--bg-elevated)",
             borderColor: "var(--border-strong)",
           }}
         >
-          <div className="px-2 py-1 text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">
+          <div className="px-2 py-1 text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">
             Workspace Layout
           </div>
 
@@ -133,15 +122,15 @@ export const LayoutPresetsDropdown: React.FC<LayoutPresetsDropdownProps> = ({
                   onSelectPreset(presetId);
                   setIsOpen(false);
                 }}
-                className={`w-full text-left px-2.5 py-2 rounded-[var(--radius-control)] flex items-start gap-2.5 transition-colors cursor-pointer ${
+                className={`w-full text-left px-2 py-1.5 rounded-[var(--radius-control)] flex items-center gap-2.5 transition-colors cursor-pointer ${
                   isSelected
                     ? "bg-[var(--accent-muted)]/20 border border-[var(--accent-primary)]/40 text-[var(--text-primary)]"
-                    : "hover:bg-[var(--bg-main)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    : "hover:bg-[var(--bg-main)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent"
                 }`}
               >
                 {/* Visual miniature wireframe preview */}
                 <div
-                  className="w-8 h-7 rounded border shrink-0 flex flex-col p-0.5 gap-0.5"
+                  className="w-7 h-5 rounded border shrink-0 flex flex-col p-0.5 gap-0.5"
                   style={{
                     borderColor: isSelected
                       ? "var(--accent-primary)"
@@ -149,14 +138,11 @@ export const LayoutPresetsDropdown: React.FC<LayoutPresetsDropdownProps> = ({
                     backgroundColor: "var(--bg-inset)",
                   }}
                 >
-                  {/* Top toolbar representation */}
-                  <div className="w-full h-1 bg-[var(--text-muted)]/40 rounded-[1px]" />
                   <div className="w-full flex-1 flex gap-0.5 min-h-0">
-                    {/* Sidebar */}
                     {(presetId === "split_workspace" || presetId === "component_focus") && (
                       <div
                         className={`h-full rounded-[1px] ${
-                          presetId === "component_focus" ? "w-3" : "w-2"
+                          presetId === "component_focus" ? "w-2.5" : "w-1.5"
                         }`}
                         style={{
                           backgroundColor: isSelected
@@ -166,47 +152,52 @@ export const LayoutPresetsDropdown: React.FC<LayoutPresetsDropdownProps> = ({
                         }}
                       />
                     )}
-                    {/* Canvas & Dock */}
-                    <div className="flex-1 h-full flex flex-col gap-0.5">
-                      <div className="w-full flex-1 bg-[var(--text-muted)]/20 rounded-[1px]" />
-                      {(presetId === "split_workspace" || presetId === "simulation_focus") && (
-                        <div
-                          className={`w-full rounded-[1px] ${
-                            presetId === "simulation_focus" ? "h-2.5" : "h-1.5"
-                          }`}
-                          style={{
-                            backgroundColor: isSelected
-                              ? "var(--accent-primary)"
-                              : "var(--text-muted)",
-                            opacity: 0.7,
-                          }}
-                        />
-                      )}
-                    </div>
+                    <div
+                      className="flex-1 h-full rounded-[1px]"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        border: "1px dashed var(--border-subtle)",
+                      }}
+                    />
+                    {(presetId === "split_workspace" || presetId === "simulation_focus") && (
+                      <div
+                        className={`h-full rounded-[1px] ${
+                          presetId === "simulation_focus" ? "w-2.5" : "w-1.5"
+                        }`}
+                        style={{
+                          backgroundColor: isSelected
+                            ? "var(--accent-primary)"
+                            : "var(--text-muted)",
+                          opacity: 0.7,
+                        }}
+                      />
+                    )}
                   </div>
                 </div>
 
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold">{preset.label}</span>
-                    {isSelected && (
-                      <svg
-                        className="w-3.5 h-3.5 text-[var(--accent-primary)]"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="3"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        <polyline points="20 6 9 17 4 12" />
-                      </svg>
-                    )}
+                  <div className="text-[11px] font-medium leading-tight truncate">
+                    {preset?.label ?? presetId}
                   </div>
-                  <p className="text-[10.5px] text-[var(--text-muted)] leading-tight mt-0.5">
-                    {preset.description}
-                  </p>
+                  <div className="text-[9.5px] text-[var(--text-muted)] truncate">
+                    {presetId === "split_workspace" && "Balanced 3-column view"}
+                    {presetId === "design_focus" && "Maximized schematic canvas"}
+                    {presetId === "component_focus" && "Expanded component sidebar"}
+                    {presetId === "simulation_focus" && "Focus on inspection & results"}
+                  </div>
                 </div>
+
+                {isSelected && (
+                  <svg
+                    className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                  >
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                )}
               </button>
             );
           })}

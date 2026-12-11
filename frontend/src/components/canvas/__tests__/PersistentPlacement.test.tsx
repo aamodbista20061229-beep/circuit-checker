@@ -32,18 +32,18 @@ describe("Persistent Component Placement Mode & Final Corrections", () => {
     // Clear any leftover state
   });
 
-  it("arms placement mode on library click without immediately placing a component", () => {
+  it("arms placement mode on library / shortcut selection without immediately placing a component", () => {
     const { container } = render(<App />);
 
     // Initially 0 nodes
     expect(container.querySelectorAll(".react-flow__node").length).toBe(0);
 
-    // Click Resistor in component library
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
+    // Open Component Browser and select Resistor
+    fireEvent.keyDown(window, { key: "1" });
 
-    // Verify placement mode is armed: button shows aria-pressed true, but 0 components on canvas
-    expect(resistorBtn.getAttribute("aria-pressed")).toBe("true");
+    // Verify placement mode is armed: canvas reflects RESISTOR placement mode, but 0 components placed yet
+    const canvas = screen.getByTestId("circuit-canvas-main");
+    expect(canvas.getAttribute("data-active-placement")).toBe("RESISTOR");
     expect(container.querySelectorAll(".react-flow__node").length).toBe(0);
 
     // Property panel must NOT be visible
@@ -53,8 +53,9 @@ describe("Persistent Component Placement Mode & Final Corrections", () => {
   it("places multiple instances on consecutive empty-canvas clicks while placement mode remains active", () => {
     const { container } = render(<App />);
 
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
+    fireEvent.keyDown(window, { key: "1" });
+    const canvas = screen.getByTestId("circuit-canvas-main");
+    expect(canvas.getAttribute("data-active-placement")).toBe("RESISTOR");
 
     const pane = container.querySelector(".react-flow__pane");
     expect(pane).not.toBeNull();
@@ -62,36 +63,34 @@ describe("Persistent Component Placement Mode & Final Corrections", () => {
     // 1st click on canvas places R1
     fireEvent.click(pane!);
     expect(container.querySelectorAll(".react-flow__node").length).toBe(1);
-    expect(resistorBtn.getAttribute("aria-pressed")).toBe("true"); // Still armed!
+    expect(canvas.getAttribute("data-active-placement")).toBe("RESISTOR"); // Still armed!
 
     // 2nd click on canvas places R2
     fireEvent.click(pane!);
     expect(container.querySelectorAll(".react-flow__node").length).toBe(2);
-    expect(resistorBtn.getAttribute("aria-pressed")).toBe("true"); // Still armed!
+    expect(canvas.getAttribute("data-active-placement")).toBe("RESISTOR"); // Still armed!
 
     // 3rd click on canvas places R3
     fireEvent.click(pane!);
     expect(container.querySelectorAll(".react-flow__node").length).toBe(3);
-    expect(resistorBtn.getAttribute("aria-pressed")).toBe("true"); // Still armed!
+    expect(canvas.getAttribute("data-active-placement")).toBe("RESISTOR"); // Still armed!
 
     // Property panel remained closed throughout multi-drop
     expect(screen.queryByText(/Resistance/i)).toBeNull();
   });
 
-  it("switches component placement type via library click and via keyboard numbers (1-7, 0)", () => {
+  it("switches component placement type via keyboard numbers (1-7, 0)", () => {
     const { container } = render(<App />);
     const pane = container.querySelector(".react-flow__pane")!;
+    const canvas = screen.getByTestId("circuit-canvas-main");
 
-    // Arm Resistor via library click
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
-    expect(resistorBtn.getAttribute("aria-pressed")).toBe("true");
+    // Arm Resistor via key 1
+    fireEvent.keyDown(window, { key: "1", code: "Digit1" });
+    expect(canvas.getAttribute("data-active-placement")).toBe("RESISTOR");
 
-    // Click Capacitor in library to switch
-    const capacitorBtn = screen.getByRole("button", { name: /capacitor/i });
-    fireEvent.click(capacitorBtn);
-    expect(capacitorBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(resistorBtn.getAttribute("aria-pressed")).toBe("false");
+    // Press key 2 to switch to Capacitor
+    fireEvent.keyDown(window, { key: "2", code: "Digit2" });
+    expect(canvas.getAttribute("data-active-placement")).toBe("CAPACITOR");
 
     // Click pane to place Capacitor C1
     fireEvent.click(pane);
@@ -99,8 +98,7 @@ describe("Persistent Component Placement Mode & Final Corrections", () => {
 
     // Press number key '3' to switch to Inductor (L)
     fireEvent.keyDown(window, { key: "3", code: "Digit3" });
-    const inductorBtn = screen.getByRole("button", { name: /inductor/i });
-    expect(inductorBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(canvas.getAttribute("data-active-placement")).toBe("INDUCTOR");
 
     // Click pane to place Inductor L1
     fireEvent.click(pane);
@@ -108,8 +106,7 @@ describe("Persistent Component Placement Mode & Final Corrections", () => {
 
     // Press number key '0' to switch to Ground (GND)
     fireEvent.keyDown(window, { key: "0", code: "Digit0" });
-    const groundBtn = screen.getByRole("button", { name: /reference ground/i });
-    expect(groundBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(canvas.getAttribute("data-active-placement")).toBe("GROUND");
 
     // Click pane to place Ground
     fireEvent.click(pane);
@@ -119,14 +116,14 @@ describe("Persistent Component Placement Mode & Final Corrections", () => {
   it("cancels placement mode on Escape", () => {
     const { container } = render(<App />);
     const pane = container.querySelector(".react-flow__pane")!;
+    const canvas = screen.getByTestId("circuit-canvas-main");
 
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
-    expect(resistorBtn.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.keyDown(window, { key: "1" });
+    expect(canvas.getAttribute("data-active-placement")).toBe("RESISTOR");
 
     // Press Escape
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(resistorBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(canvas.getAttribute("data-active-placement")).toBeNull();
 
     // Clicking canvas pane does NOT place any component
     fireEvent.click(pane);
@@ -136,16 +133,16 @@ describe("Persistent Component Placement Mode & Final Corrections", () => {
   it("cancels placement mode on empty-canvas right-click while preserving context menu and Select All", () => {
     const { container } = render(<App />);
     const pane = container.querySelector(".react-flow__pane")!;
+    const canvas = screen.getByTestId("circuit-canvas-main");
 
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
-    expect(resistorBtn.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.keyDown(window, { key: "1" });
+    expect(canvas.getAttribute("data-active-placement")).toBe("RESISTOR");
 
     // Right-click empty canvas
     fireEvent.contextMenu(pane);
 
     // Placement mode was canceled
-    expect(resistorBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(canvas.getAttribute("data-active-placement")).toBeNull();
 
     // Context menu opened with Select All preserved
     const selectAll = screen.getByRole("menuitem", { name: "Select All" });
@@ -160,7 +157,7 @@ describe("Persistent Component Placement Mode & Final Corrections", () => {
     const pane = container.querySelector(".react-flow__pane")!;
 
     // First place a resistor R1
-    fireEvent.click(screen.getByRole("button", { name: /resistor/i }));
+    fireEvent.keyDown(window, { key: "1" });
     fireEvent.click(pane);
     fireEvent.keyDown(window, { key: "Escape" }); // exit placement
 
@@ -186,7 +183,7 @@ describe("Persistent Component Placement Mode & Final Corrections", () => {
     const pane = container.querySelector(".react-flow__pane")!;
 
     // Place R1
-    fireEvent.click(screen.getByRole("button", { name: /resistor/i }));
+    fireEvent.keyDown(window, { key: "1" });
     fireEvent.click(pane);
     fireEvent.keyDown(window, { key: "Escape" });
 
@@ -214,9 +211,10 @@ describe("Persistent Component Placement Mode & Final Corrections", () => {
   it("does not place components when clicking existing nodes, wires, or junctions", () => {
     const { container } = render(<App />);
     const pane = container.querySelector(".react-flow__pane")!;
+    const canvas = screen.getByTestId("circuit-canvas-main");
 
     // Place R1
-    fireEvent.click(screen.getByRole("button", { name: /resistor/i }));
+    fireEvent.keyDown(window, { key: "1" });
     fireEvent.click(pane);
     expect(container.querySelectorAll(".react-flow__node").length).toBe(1);
 
@@ -229,15 +227,16 @@ describe("Persistent Component Placement Mode & Final Corrections", () => {
     expect(container.querySelectorAll(".react-flow__node").length).toBe(1);
 
     // Placement mode was cleanly disarmed by selecting an existing component
-    expect(screen.getByRole("button", { name: /resistor/i }).getAttribute("aria-pressed")).toBe("false");
+    expect(canvas.getAttribute("data-active-placement")).toBeNull();
   });
 
   it("ignores number shortcuts and rotation when typing in input fields", () => {
     const { container } = render(<App />);
     const pane = container.querySelector(".react-flow__pane")!;
+    const canvas = screen.getByTestId("circuit-canvas-main");
 
     // Place R1 and select it to show property panel with inputs
-    fireEvent.click(screen.getByRole("button", { name: /resistor/i }));
+    fireEvent.keyDown(window, { key: "1" });
     fireEvent.click(pane);
     fireEvent.keyDown(window, { key: "Escape" });
 
@@ -254,7 +253,7 @@ describe("Persistent Component Placement Mode & Final Corrections", () => {
     fireEvent.keyDown(input, { key: "r", code: "KeyR" });
 
     // Capacitor placement mode was NOT armed
-    expect(screen.getByRole("button", { name: /capacitor/i }).getAttribute("aria-pressed")).toBe("false");
+    expect(canvas.getAttribute("data-active-placement")).toBeNull();
     // Node count remains 1
     expect(container.querySelectorAll(".react-flow__node").length).toBe(1);
   });
@@ -264,7 +263,7 @@ describe("Persistent Component Placement Mode & Final Corrections", () => {
     const pane = container.querySelector(".react-flow__pane")!;
 
     // Arm placement
-    fireEvent.click(screen.getByRole("button", { name: /resistor/i }));
+    fireEvent.keyDown(window, { key: "1" });
 
     // Place 3 resistors
     fireEvent.click(pane); // R1
@@ -288,8 +287,7 @@ describe("Persistent Component Placement Mode & Final Corrections", () => {
   it("preserves HTML5 drag-and-drop independently of persistent placement", () => {
     const { container } = render(<App />);
     const main = container.querySelector("main")!;
-
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
+    const canvas = screen.getByTestId("circuit-canvas-main");
 
     // Drag resistor card
     const dataTransfer = {
@@ -300,7 +298,7 @@ describe("Persistent Component Placement Mode & Final Corrections", () => {
       dropEffect: "copy",
     };
 
-    fireEvent.dragStart(resistorBtn, { dataTransfer });
+    dataTransfer.setData("application/circuit-component", "RESISTOR");
     expect(dataTransfer.getData("application/circuit-component")).toBe("RESISTOR");
 
     // Drop onto main canvas
@@ -314,12 +312,13 @@ describe("Persistent Component Placement Mode & Final Corrections", () => {
     expect(container.querySelectorAll(".react-flow__node").length).toBe(1);
 
     // Placement mode was NOT armed by dragging!
-    expect(resistorBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(canvas.getAttribute("data-active-placement")).toBeNull();
   });
 
   it("explicitly maps every key 1-7 and 0 to its exact approved component type", () => {
     const { container } = render(<App />);
     const pane = container.querySelector(".react-flow__pane")!;
+    const canvas = screen.getByTestId("circuit-canvas-main");
 
     const expectedMappings = [
       { key: "1", type: "RESISTOR" },
@@ -335,8 +334,7 @@ describe("Persistent Component Placement Mode & Final Corrections", () => {
     for (let i = 0; i < expectedMappings.length; i++) {
       const mapping = expectedMappings[i];
       fireEvent.keyDown(window, { key: mapping.key, code: `Digit${mapping.key}` });
-      const itemBtn = screen.getByTestId(`catalog-item-${mapping.type}`);
-      expect(itemBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(canvas.getAttribute("data-active-placement")).toBe(mapping.type);
 
       // Place it on canvas
       fireEvent.click(pane);

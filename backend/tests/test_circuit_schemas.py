@@ -92,7 +92,7 @@ def test_series_rc_circuit_document_valid() -> None:
     assert doc.analysis.mode == AnalysisMode.TRANSIENT
 
 
-def test_all_eight_v1_component_types_valid() -> None:
+def test_all_canonical_component_types_valid() -> None:
     components = [
         {"id": "c1", "designator": "R1", "type": "resistor", "parameters": {"resistance": 100.0}, "terminals": _two_terms("c1")},
         {"id": "c2", "designator": "C1", "type": "capacitor", "parameters": {"capacitance": 1e-6}, "terminals": _two_terms("c2")},
@@ -102,13 +102,16 @@ def test_all_eight_v1_component_types_valid() -> None:
         {"id": "c6", "designator": "VAC1", "type": "ac_voltage_source", "parameters": {"amplitude": 10.0, "frequency": 60.0, "phase_deg": 45.0, "dc_offset": 1.0}, "terminals": _two_terms("c6")},
         {"id": "c7", "designator": "IAC1", "type": "ac_current_source", "parameters": {"amplitude": 2.0, "frequency": 1000.0}, "terminals": _two_terms("c7")},
         {"id": "c8", "designator": "GND1", "type": "ground", "parameters": {}, "terminals": [{"id": "c8_g", "name": "gnd", "order": 0}]},
+        {"id": "c9", "designator": "SW1", "type": "switch", "parameters": {"initial_state": "open"}, "terminals": _two_terms("c9")},
     ]
     doc = CircuitDocument.model_validate({
-        "circuit_id": "all_v1",
-        "metadata": {"name": "All V1 Components"},
+        "circuit_id": "all_canonical",
+        "metadata": {"name": "All Canonical Components"},
         "components": components,
     })
+    # Explicitly verifies all 8 canonical V1 components plus authorized SPST switch
     assert {c.type for c in doc.components} == set(ComponentType)
+    assert len(doc.components) == 9
 
 
 def test_rejects_mismatched_parameters_and_out_of_scope_types() -> None:

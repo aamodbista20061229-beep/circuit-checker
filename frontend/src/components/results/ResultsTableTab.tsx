@@ -2,6 +2,7 @@ import React, { useMemo } from "react";
 import type { CircuitDocument } from "../../types/circuit";
 import type { MeasurementSnapshot } from "../../types/measurements";
 import { classifyDcPowerDirection, formatEngineering } from "./unitFormatting";
+import { MathFormattedText } from "../../utils/mathTypography";
 
 export interface ResultsTableTabProps {
   snapshot: MeasurementSnapshot | null;
@@ -61,7 +62,7 @@ export const ResultsTableTab: React.FC<ResultsTableTabProps> = ({
   return (
     <div
       data-testid="results-table-tab"
-      className="flex flex-col md:flex-row gap-4 p-4 h-full overflow-y-auto text-xs"
+      className="flex flex-col md:flex-row gap-2.5 p-2.5 h-full overflow-y-auto text-xs"
     >
       {/* Node Voltages Table */}
       <div className="flex-1 flex flex-col min-w-0 border border-[var(--border-subtle)] rounded bg-[var(--bg-elevated)] overflow-hidden">
@@ -130,8 +131,8 @@ export const ResultsTableTab: React.FC<ResultsTableTabProps> = ({
           <table className="w-full text-left border-collapse font-mono">
             <thead>
               <tr className="border-b border-[var(--border-subtle)] text-[10px] text-[var(--text-muted)] bg-[var(--bg-elevated)]">
-                <th className="py-1.5 px-3 font-semibold font-sans">Component</th>
-                <th className="py-1.5 px-3 font-semibold">Voltage Drop</th>
+                <th className="py-1.5 px-3 font-semibold font-sans">Comp</th>
+                <th className="py-1.5 px-3 font-semibold">Voltage Drop (V)</th>
                 <th className="py-1.5 px-3 font-semibold">Current (I)</th>
                 <th className="py-1.5 px-3 font-semibold">Power (P)</th>
                 <th className="py-1.5 px-3 font-semibold font-sans text-center">Direction</th>
@@ -154,7 +155,7 @@ export const ResultsTableTab: React.FC<ResultsTableTabProps> = ({
                     <td className="py-1.5 px-3 font-sans font-medium">
                       <div className="flex items-center gap-1.5">
                         <span className="text-[var(--text-primary)] font-semibold">
-                          {comp?.designator ?? compId}
+                          <MathFormattedText text={comp?.designator ?? compId} />
                         </span>
                         <span className="text-[10px] text-[var(--text-muted)]">
                           ({comp?.type ?? "comp"})

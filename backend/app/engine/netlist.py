@@ -17,7 +17,14 @@ from app.schemas.components import (
     DCVoltageSourceComponent,
     InductorComponent,
     ResistorComponent,
+    SwitchComponent,
 )
+
+
+@dataclass(frozen=True)
+class SwitchEventData:
+    time_s: float
+    target_state: str  # "open" or "closed"
 
 
 @dataclass(frozen=True)
@@ -29,6 +36,7 @@ class NetlistElement:
     component_type: ComponentType
     nodes: tuple[int, int]
     parameters: Mapping[str, float]
+    switch_events: tuple[SwitchEventData, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -73,6 +81,13 @@ def _extract_parameters(comp: Component) -> dict[str, float]:
             "phase_deg": comp.parameters.phase_deg,
             "dc_offset": comp.parameters.dc_offset,
         }
+    if isinstance(comp, SwitchComponent):
+        # State: 1.0 for closed, 0.0 for open
+        # Store events as serialized metadata or event counts
+        return {
+            "initial_state": 1.0 if comp.parameters.initial_state == "closed" else 0.0,
+            "event_count": float(len(comp.parameters.events)),
+        }
     raise TypeError(f"Unsupported component type for netlist element: {comp.type}")
 
 
@@ -113,6 +128,13 @@ def generate_canonical_netlist(
         n0_str, n1_str = graph.get_component_nodes(
             comp.id, [t.id for t in comp.terminals]
         )
+        switch_events: tuple[SwitchEventData, ...] = ()
+        if isinstance(comp, SwitchComponent) and comp.parameters.events:
+            switch_events = tuple(
+                SwitchEventData(time_s=float(ev.time_s), target_state=ev.target_state)
+                for ev in comp.parameters.events
+            )
+
         elements.append(
             NetlistElement(
                 component_id=comp.id,
@@ -120,6 +142,7 @@ def generate_canonical_netlist(
                 component_type=comp.type,
                 nodes=(raw_node_map[n0_str], raw_node_map[n1_str]),
                 parameters=MappingProxyType(_extract_parameters(comp)),
+                switch_events=switch_events,
             )
         )
 

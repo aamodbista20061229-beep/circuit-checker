@@ -31,14 +31,15 @@ beforeAll(() => {
 });
 
 describe("WorkspaceGridLayout (Phase 1)", () => {
-  it("renders with CSS Grid layout areas for toolbar, sidebar, canvas, and dock", () => {
+  it("renders with CSS Grid layout areas for toolbar, sidebar, canvas, inspector, and dock", () => {
     const { container } = render(<App />);
 
     // Root layout container
     const rootGrid = container.firstElementChild as HTMLElement;
     expect(rootGrid).not.toBeNull();
     expect(rootGrid.style.display).toBe("grid");
-    expect(rootGrid.style.gridTemplateColumns).toBe("280px 1fr");
+    // Inspector is hidden when no element is selected, so 3rd column is 0px
+    expect(rootGrid.style.gridTemplateColumns).toBe("280px 1fr 0px");
 
     // Grid areas
     const header = container.querySelector("header");
@@ -52,45 +53,49 @@ describe("WorkspaceGridLayout (Phase 1)", () => {
     expect(canvasContainer).not.toBeNull();
     expect((canvasContainer as HTMLElement).style.gridArea).toBe("canvas");
 
+    const inspector = container.querySelector("#workspace-inspector");
+    expect(inspector).not.toBeNull();
+    expect((inspector as HTMLElement).style.gridArea).toBe("inspector");
+
     const dockSection = container.querySelector("#workspace-dock");
     expect(dockSection).not.toBeNull();
     expect((dockSection as HTMLElement).style.gridArea).toBe("dock");
   });
 
-  it("houses ComponentLibrary inside sidebar grid area, non-overlapping with canvas", () => {
+  it("houses WorkspaceSidebar inside sidebar grid area, non-overlapping with canvas", () => {
     const { container } = render(<App />);
 
     const sidebar = container.querySelector("#workspace-sidebar") as HTMLElement;
     expect(sidebar).not.toBeNull();
 
-    // ComponentLibrary is inside sidebar
-    const palette = sidebar.querySelector("[role='region'][aria-label='Component Palette & Workspace Browser']");
-    expect(palette).not.toBeNull();
+    // WorkspaceSidebar is inside sidebar
+    const workspaceNav = sidebar.querySelector("[role='region'][aria-label='Workspace Tree']");
+    expect(workspaceNav).not.toBeNull();
 
     // Canvas is in a separate sibling grid cell
     const canvasContainer = container.querySelector("#workspace-canvas") as HTMLElement;
-    expect(canvasContainer.contains(palette)).toBe(false);
+    expect(canvasContainer.contains(workspaceNav)).toBe(false);
   });
 
   it("updates gridTemplateColumns when PanelSplitter is adjusted without corrupting workspace", () => {
     const { container } = render(<App />);
 
     const rootGrid = container.firstElementChild as HTMLElement;
-    expect(rootGrid.style.gridTemplateColumns).toBe("280px 1fr");
+    expect(rootGrid.style.gridTemplateColumns).toBe("280px 1fr 0px");
 
     const splitter = screen.getByRole("separator", { name: "Sidebar Resize Handle" });
     expect(splitter).toBeDefined();
 
     // Increase sidebar width with ArrowRight
     fireEvent.keyDown(splitter, { key: "ArrowRight" });
-    expect(rootGrid.style.gridTemplateColumns).toBe("290px 1fr");
+    expect(rootGrid.style.gridTemplateColumns).toBe("290px 1fr 0px");
 
     // Increase again with Shift+ArrowRight
     fireEvent.keyDown(splitter, { key: "ArrowRight", shiftKey: true });
-    expect(rootGrid.style.gridTemplateColumns).toBe("310px 1fr");
+    expect(rootGrid.style.gridTemplateColumns).toBe("310px 1fr 0px");
 
     // Decrease with ArrowLeft
     fireEvent.keyDown(splitter, { key: "ArrowLeft" });
-    expect(rootGrid.style.gridTemplateColumns).toBe("300px 1fr");
+    expect(rootGrid.style.gridTemplateColumns).toBe("300px 1fr 0px");
   });
 });

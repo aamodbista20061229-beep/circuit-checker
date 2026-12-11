@@ -2,8 +2,8 @@
  * Pure canvas geometry helpers.
  *
  * These helpers intentionally contain no React or DOM state so that the
- * coordinate transforms, menu clamping and wire-hit projection used by the
- * canvas can be unit-tested without a browser.
+ * coordinate transforms, menu clamping, marquee calculations, and wire-hit
+ * projection used by the canvas can be unit-tested without a browser.
  */
 
 import type { Position } from "../types/circuit";
@@ -169,8 +169,10 @@ export function distanceSquaredToSegment(
 
   let t = ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared;
   t = Math.max(0, Math.min(1, t));
+
   const closestX = start.x + t * dx;
   const closestY = start.y + t * dy;
+
   const px = point.x - closestX;
   const py = point.y - closestY;
   return px * px + py * py;
@@ -203,6 +205,7 @@ export function closestPointOnPolyline(point: Position, points: Position[]): Pos
     const px = point.x - closest.x;
     const py = point.y - closest.y;
     const distance = px * px + py * py;
+
     if (distance < bestDistance) {
       bestDistance = distance;
       best = closest;
@@ -213,34 +216,136 @@ export function closestPointOnPolyline(point: Position, points: Position[]): Pos
 }
 
 /**
- * Project a flow-space point onto a rendered SVG edge path.
- *
- * React Flow renders edge paths in flow coordinates, so sampling the path and
- * selecting the nearest sample gives the actual clicked location on the wire
- * instead of the raw pointer position (which may be up to the edge interaction
- * width away from the visible stroke).
+ * Sample points along an SVG path to approximate the closest point on it.
  */
 export function closestPointOnSvgPath(
   path: Pick<SVGPathElement, "getTotalLength" | "getPointAtLength">,
   point: Position,
-  samples = 256,
+  samples = 50,
 ): Position {
   const totalLength = path.getTotalLength();
-  if (!Number.isFinite(totalLength) || totalLength <= 0) return point;
+  if (!totalLength || totalLength <= 0) {
+    return { ...point };
+  }
 
-  let best = point;
-  let bestDistance = Number.POSITIVE_INFINITY;
+  let bestPoint: Position = { ...point };
+  let minDistance = Number.POSITIVE_INFINITY;
 
-  for (let i = 0; i <= samples; i += 1) {
-    const sample = path.getPointAtLength((totalLength * i) / samples);
-    const dx = sample.x - point.x;
-    const dy = sample.y - point.y;
-    const distance = dx * dx + dy * dy;
-    if (distance < bestDistance) {
-      bestDistance = distance;
-      best = { x: sample.x, y: sample.y };
+  for (let i = 0; i <= samples; i++) {
+    const length = (i / samples) * totalLength;
+    const pt = path.getPointAtLength(length);
+    const distSq = (pt.x - point.x) ** 2 + (pt.y - point.y) ** 2;
+    if (distSq < minDistance) {
+      minDistance = distSq;
+      bestPoint = { x: pt.x, y: pt.y };
     }
   }
 
-  return best;
+  return bestPoint;
+}
+
+// ---------------------------------------------------------------------------
+// Marquee Selection Geometries
+// ---------------------------------------------------------------------------
+
+export interface MarqueeBox {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+export function createMarqueeBox(p1: Position, p2: Position): MarqueeBox {
+  return {
+    minX: Math.min(p1.x, p2.x),
+    minY: Math.min(p1.y, p2.y),
+    maxX: Math.max(p1.x, p2.x),
+    maxY: Math.max(p1.y, p2.y),
+  };
+}
+
+export function isPointInMarquee(point: Position, box: MarqueeBox): boolean {
+  return (
+    point.x >= box.minX &&
+    point.x <= box.maxX &&
+    point.y >= box.minY &&
+    point.y <= box.maxY
+  );
+}
+
+export function isBoxIntersectingMarquee(
+  elemBox: { minX: number; minY: number; maxX: number; maxY: number },
+  box: MarqueeBox,
+): boolean {
+  return !(
+    elemBox.maxX < box.minX ||
+    elemBox.minX > box.maxX ||
+    elemBox.maxY < box.minY ||
+    elemBox.minY > box.maxY
+  );
+}
+
+export function isSegmentIntersectingMarquee(
+  p1: Position,
+  p2: Position,
+  box: MarqueeBox,
+): boolean {
+  // If either endpoint is inside the marquee box
+  if (isPointInMarquee(p1, box) || isPointInMarquee(p2, box)) {
+    return true;
+  }
+
+  // Segment bounding box vs marquee bounding box quick reject
+  const segMinX = Math.min(p1.x, p2.x);
+  const segMaxX = Math.max(p1.x, p2.x);
+  const segMinY = Math.min(p1.y, p2.y);
+  const segMaxY = Math.max(p1.y, p2.y);
+
+  if (
+    segMaxX < box.minX ||
+    segMinX > box.maxX ||
+    segMaxY < box.minY ||
+    segMinY > box.maxY
+  ) {
+    return false;
+  }
+
+  // Orthogonal segment checks:
+  // Horizontal segment
+  if (Math.abs(p1.y - p2.y) < 1e-6) {
+    const y = p1.y;
+    return y >= box.minY && y <= box.maxY && segMinX <= box.maxX && segMaxX >= box.minX;
+  }
+
+  // Vertical segment
+  if (Math.abs(p1.x - p2.x) < 1e-6) {
+    const x = p1.x;
+    return x >= box.minX && x <= box.maxX && segMinY <= box.maxY && segMaxY >= box.minY;
+  }
+
+  // General diagonal segment intersection with box edges
+  const linesIntersect = (
+    a: Position,
+    b: Position,
+    c: Position,
+    d: Position,
+  ): boolean => {
+    const ccw = (p: Position, q: Position, r: Position) =>
+      (r.y - p.y) * (q.x - p.x) > (q.y - p.y) * (r.x - p.x);
+    return (
+      ccw(a, c, d) !== ccw(b, c, d) && ccw(a, b, c) !== ccw(a, b, d)
+    );
+  };
+
+  const topLeft = { x: box.minX, y: box.minY };
+  const topRight = { x: box.maxX, y: box.minY };
+  const bottomLeft = { x: box.minX, y: box.maxY };
+  const bottomRight = { x: box.maxX, y: box.maxY };
+
+  return (
+    linesIntersect(p1, p2, topLeft, topRight) ||
+    linesIntersect(p1, p2, topRight, bottomRight) ||
+    linesIntersect(p1, p2, bottomRight, bottomLeft) ||
+    linesIntersect(p1, p2, bottomLeft, topLeft)
+  );
 }

@@ -19,7 +19,14 @@ import {
   snapToGrid,
   toBackendType,
 } from "../../utils/circuitAdapter";
-import { closestPointOnSvgPath, screenToFlow, SCHEMATIC_GRID_SIZE } from "../../utils/canvasGeometry";
+import {
+  closestPointOnSvgPath,
+  createMarqueeBox,
+  isBoxIntersectingMarquee,
+  isSegmentIntersectingMarquee,
+  screenToFlow,
+  SCHEMATIC_GRID_SIZE,
+} from "../../utils/canvasGeometry";
 import { DotGridBackground } from "./DotGridBackground";
 import {
   findWireCrossings,
@@ -41,13 +48,13 @@ import {
   buildCanvasMenuItems,
   buildComponentMenuItems,
   buildJunctionMenuItems,
+  buildMultiSelectionMenuItems,
   buildWireMenuItems,
   ContextMenu,
   type ContextMenuItem,
 } from "./ContextMenu";
 import { JunctionNode } from "./JunctionNode";
 import { WireEdge } from "./WireEdge";
-import { ComponentPropertiesPanel } from "../properties/ComponentPropertiesPanel";
 
 const nodeTypes = {
   circuitComponent: ComponentNode,
@@ -145,6 +152,8 @@ interface CircuitCanvasProps {
   onUndo: () => void;
   onRedo: () => void;
   smartAssistanceEnabled?: boolean;
+  onCreateGroup?: () => void;
+  onUngroup?: (groupId?: string) => void;
 }
 
 const CanvasControlsHUD: React.FC<{
@@ -278,20 +287,20 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
   unroutableConnectionIds,
   onActiveManipulationChange,
   onContextMenuChange,
-  selectedCatalogItem,
+  selectedCatalogItem: _selectedCatalogItem,
   selectedComponentId,
   selectedJunctionId,
   selectedConnectionId,
   selectedNodeIds,
   selectedEdgeIds,
-  selectedParams,
+  selectedParams: _selectedParams,
   activePlacementItem,
   placementRotation = 0,
   onSetPlacementRotation,
   onClearPlacementMode,
   onSetPlacementItem,
-  isPropertiesOpen = false,
-  onCloseProperties,
+  isPropertiesOpen: _isPropertiesOpen = false,
+  onCloseProperties: _onCloseProperties,
   onOpenProperties,
   onSelectNode,
   onSelectEdge,
@@ -315,13 +324,15 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
   onDeleteConnection,
   onDeleteSelected,
   onInsertJunctionOnWire,
-  onUpdateParams,
-  onClearSelectedComponent,
+  onUpdateParams: _onUpdateParams,
+  onClearSelectedComponent: _onClearSelectedComponent,
   canUndo,
   canRedo,
   onUndo,
   onRedo,
   smartAssistanceEnabled = true,
+  onCreateGroup,
+  onUngroup,
 }, ref) => {
   const { screenToFlowPosition, getViewport, fitView, setNodes, setEdges } = useReactFlow();
   const [showGrid, setShowGrid] = useState(true);
@@ -478,6 +489,14 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
     y: number;
     items: ContextMenuItem[];
   } | null>(null);
+
+  // Marquee Selection State (Shift + Drag)
+  const [marqueeState, setMarqueeState] = useState<{
+    startFlow: Position;
+    currentFlow: Position;
+  } | null>(null);
+  const marqueeStateRef = useRef(marqueeState);
+  marqueeStateRef.current = marqueeState;
 
   useEffect(() => {
     onContextMenuChange?.(contextMenu !== null);
@@ -688,6 +707,12 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
       const flowPos = getSafeFlowPosition(e.clientX, e.clientY);
       setActiveCursorPos(flowPos);
 
+      // Handle active marquee drag
+      if (marqueeStateRef.current) {
+        setMarqueeState((prev) => (prev ? { ...prev, currentFlow: flowPos } : null));
+        return;
+      }
+
       if (activeTool === "WIRE" || activePlacementItem) {
         const snap = findSnapTarget(flowPos, effectiveCircuit, allStraightSegments, 15, SCHEMATIC_GRID_SIZE);
         setActiveSnapTarget(snap);
@@ -700,6 +725,86 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
       }
     },
     [activePlacementItem, activeTool, effectiveCircuit, allStraightSegments, getSafeFlowPosition],
+  );
+
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent) => {
+      // Shift + PointerDown on canvas pane starts Marquee Selection
+      if (e.shiftKey && e.button === 0 && !activePlacementItem && activeTool !== "WIRE") {
+        const target = e.target as HTMLElement | null;
+        const isPane = target?.classList.contains("react-flow__pane") || target?.closest(".react-flow__pane");
+        if (isPane) {
+          const flowPos = getSafeFlowPosition(e.clientX, e.clientY);
+          setMarqueeState({
+            startFlow: flowPos,
+            currentFlow: flowPos,
+          });
+        }
+      }
+    },
+    [activePlacementItem, activeTool, getSafeFlowPosition],
+  );
+
+  const handlePointerUp = useCallback(
+    () => {
+      if (marqueeStateRef.current) {
+        const m = marqueeStateRef.current;
+        const box = createMarqueeBox(m.startFlow, m.currentFlow);
+        const width = box.maxX - box.minX;
+        const height = box.maxY - box.minY;
+
+        // If drag was meaningful (> 4px)
+        if (width > 4 || height > 4) {
+          const selectedNodes = new Set<string>();
+          const selectedEdges = new Set<string>();
+
+          // Check components
+          for (const c of effectiveCircuit.components) {
+            const pos = c.visual?.position ?? { x: 0, y: 0 };
+            const compW = c.type === "ground" ? 40 : 80;
+            const compH = 40;
+            const elemBox = {
+              minX: pos.x - compW / 2,
+              minY: pos.y - compH / 2,
+              maxX: pos.x + compW / 2,
+              maxY: pos.y + compH / 2,
+            };
+            if (isBoxIntersectingMarquee(elemBox, box)) {
+              selectedNodes.add(c.id);
+            }
+          }
+
+          // Check junctions
+          for (const j of effectiveCircuit.junctions) {
+            const pos = j.position ?? { x: 0, y: 0 };
+            const juncBox = {
+              minX: pos.x - 8,
+              minY: pos.y - 8,
+              maxX: pos.x + 8,
+              maxY: pos.y + 8,
+            };
+            if (isBoxIntersectingMarquee(juncBox, box)) {
+              selectedNodes.add(j.id);
+            }
+          }
+
+          // Check wires (any orthogonal segment intersecting the marquee box)
+          for (const seg of allStraightSegments) {
+            if (isSegmentIntersectingMarquee({ x: seg.x1, y: seg.y1 }, { x: seg.x2, y: seg.y2 }, box)) {
+              selectedEdges.add(seg.connectionId);
+            }
+          }
+
+          if (onSelectNodes && onSelectEdges) {
+            onSelectNodes(selectedNodes);
+            onSelectEdges(selectedEdges);
+          }
+        }
+
+        setMarqueeState(null);
+      }
+    },
+    [effectiveCircuit, allStraightSegments, onSelectNodes, onSelectEdges],
   );
 
   const handlePointerLeave = useCallback(() => {
@@ -760,10 +865,12 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
         onOpenProperties();
       }
       setTimeout(() => {
-        const input = document.getElementById("cb-prop-primary-val") as HTMLInputElement | null;
-        if (input) {
-          input.focus();
-          input.select();
+        if (typeof document !== "undefined") {
+          const input = document.getElementById("cb-prop-primary-val") as HTMLInputElement | null;
+          if (input) {
+            input.focus();
+            input.select();
+          }
         }
       }, 30);
     },
@@ -1005,6 +1112,16 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
       if (contextMenu) return;
 
       // Tool switches: L = Wire Mode, V = Select Mode
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "g") {
+        e.preventDefault();
+        if (e.shiftKey) {
+          onUngroup?.();
+        } else {
+          onCreateGroup?.();
+        }
+        return;
+      }
+
       if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
         const k = e.key.toLowerCase();
         if (k === "l") {
@@ -1239,9 +1356,14 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
     <main
       ref={canvasRef}
       tabIndex={0}
+      data-testid="circuit-canvas-main"
+      data-active-tool={activeTool}
+      data-active-placement={activePlacementItem ? activePlacementItem.type : undefined}
       className="flex-1 h-full w-full relative overflow-hidden select-none outline-none"
       style={{ backgroundColor: "var(--canvas-bg)" }}
+      onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
       onPointerLeave={handlePointerLeave}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -1272,7 +1394,17 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
         }}
         onNodeDragStop={handleNodeDragStop}
         onNodeClick={(e, node) => {
-          if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+          if (e.ctrlKey || e.metaKey) return;
+          if (e.shiftKey) {
+            e.stopPropagation();
+            if (onSelectNodes) {
+              const next = new Set(effectiveNodeSelection);
+              if (next.has(node.id)) next.delete(node.id);
+              else next.add(node.id);
+              onSelectNodes(next);
+            }
+            return;
+          }
           if (activeTool === "WIRE") {
             const flowPos = getSafeFlowPosition(e.clientX, e.clientY);
             const snap = findSnapTarget(flowPos, effectiveCircuit, allStraightSegments, 20, SCHEMATIC_GRID_SIZE);
@@ -1318,7 +1450,17 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
           openParameterEditorFor(node.id);
         }}
         onEdgeClick={(e, edge) => {
-          if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+          if (e.ctrlKey || e.metaKey) return;
+          if (e.shiftKey) {
+            e.stopPropagation();
+            if (onSelectEdges) {
+              const next = new Set(effectiveEdgeSelection);
+              if (next.has(edge.id)) next.delete(edge.id);
+              else next.add(edge.id);
+              onSelectEdges(next);
+            }
+            return;
+          }
           if (activeTool === "WIRE") {
             const flowPos = getSafeFlowPosition(e.clientX, e.clientY);
             const snap = findSnapTarget(flowPos, effectiveCircuit, allStraightSegments, 20, SCHEMATIC_GRID_SIZE);
@@ -1509,6 +1651,24 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
           e.preventDefault();
           const targetEl = (e.target as HTMLElement | null)?.closest?.(".react-flow__node") as HTMLElement | null;
           contextMenuAnchorRef.current = targetEl ?? (e.target as HTMLElement | null);
+
+          // If node was already part of multi-selection, preserve selection and show multi-selection / group menu
+          const isPartOfMulti = effectiveNodeSelection.has(node.id) && (effectiveNodeSelection.size + effectiveEdgeSelection.size > 1);
+
+          if (isPartOfMulti) {
+            const items = buildMultiSelectionMenuItems({
+              onCreateGroup,
+              onUngroup: () => onUngroup?.(),
+              onDeleteSelected: () => {
+                if (onDeleteSelected) {
+                  onDeleteSelected(new Set(effectiveNodeSelection), new Set(effectiveEdgeSelection));
+                }
+              },
+            });
+            setContextMenu({ x: e.clientX, y: e.clientY, items });
+            return;
+          }
+
           onSelectNode(node.id);
           onSelectEdge(null);
           const items = junctionIds.has(node.id)
@@ -1527,10 +1687,26 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
           e.preventDefault();
           const targetEl = (e.target as HTMLElement | null)?.closest?.(".react-flow__edge") as HTMLElement | null;
           contextMenuAnchorRef.current = targetEl ?? (e.target as HTMLElement | null);
+
+          // If edge was already part of multi-selection, preserve selection
+          const isPartOfMulti = effectiveEdgeSelection.has(edge.id) && (effectiveNodeSelection.size + effectiveEdgeSelection.size > 1);
+
+          if (isPartOfMulti) {
+            const items = buildMultiSelectionMenuItems({
+              onCreateGroup,
+              onUngroup: () => onUngroup?.(),
+              onDeleteSelected: () => {
+                if (onDeleteSelected) {
+                  onDeleteSelected(new Set(effectiveNodeSelection), new Set(effectiveEdgeSelection));
+                }
+              },
+            });
+            setContextMenu({ x: e.clientX, y: e.clientY, items });
+            return;
+          }
+
           onSelectEdge(edge.id);
           onSelectNode(null);
-          // Resolve the actual wire point from the click (not the pointer's
-          // raw position) and snap it to the active 20px grid.
           const flowPos = resolveEdgeInsertionPoint(e, edge.id);
           const items = buildWireMenuItems({
             onInsertJunction: () => onInsertJunctionOnWire(edge.id, flowPos),
@@ -1736,6 +1912,28 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
           onToggleGrid={() => setShowGrid((v) => !v)}
         />
 
+        {/* Shift+Drag Marquee Selection Box Overlay */}
+        {marqueeState && (
+          <ViewportPortal>
+            {(() => {
+              const box = createMarqueeBox(marqueeState.startFlow, marqueeState.currentFlow);
+              return (
+                <div
+                  data-testid="marquee-selection-box"
+                  className="pointer-events-none absolute border border-blue-500 bg-blue-500/15"
+                  style={{
+                    left: box.minX,
+                    top: box.minY,
+                    width: box.maxX - box.minX,
+                    height: box.maxY - box.minY,
+                    zIndex: 40,
+                  }}
+                />
+              );
+            })()}
+          </ViewportPortal>
+        )}
+
         {dragPreview && (
           <ViewportPortal>
             {(() => {
@@ -1831,15 +2029,8 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
           </div>
         )}
 
-        {/* Floating Contextual Component Properties Panel */}
-        {isPropertiesOpen && selectedCatalogItem && onUpdateParams && (
-          <ComponentPropertiesPanel
-            component={selectedCatalogItem}
-            currentParams={selectedParams}
-            onUpdateParams={onUpdateParams}
-            onClose={onCloseProperties ?? onClearSelectedComponent ?? (() => {})}
-          />
-        )}
+        {/* Floating Contextual Component Properties Panel: in Figma layout, properties are integrated into the Contextual Inspector */}
+        {/* Component properties are rendered in the right-side ContextualInspector */}
 
         {/* Floating Bottom-Right AI Assistant Shortcut */}
         <div className="absolute bottom-4 right-4 z-20">

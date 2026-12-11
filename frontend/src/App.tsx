@@ -3,7 +3,8 @@ import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import { ThemeProvider } from "./context/ThemeContext";
 import { TopToolbar } from "./components/layout/TopToolbar";
 import { PanelSplitter } from "./components/layout/PanelSplitter";
-import { ComponentLibrary } from "./components/library/ComponentLibrary";
+import { WorkspaceSidebar } from "./components/layout/WorkspaceSidebar";
+import { ContextualInspector } from "./components/layout/ContextualInspector";
 import {
   CircuitCanvas,
   ActiveManipulationState,
@@ -15,6 +16,8 @@ import { useCircuitEditor } from "./hooks/useCircuitEditor";
 import { useSimulation } from "./hooks/useSimulation";
 import { AnalysisMode, ComponentCatalogItem } from "./types/workspace";
 import { ResultsDock } from "./components/results/ResultsDock";
+import { KeyboardHelpPanel } from "./components/layout/KeyboardHelpPanel";
+import { WaveformStudioModal } from "./components/studio/WaveformStudioModal";
 import { DockSplitter } from "./components/layout/DockSplitter";
 import {
   WorkspacePreferences,
@@ -24,11 +27,18 @@ import {
   saveWorkspacePreferences,
   SIDEBAR_MIN_WIDTH,
   SIDEBAR_MAX_WIDTH,
+  INSPECTOR_MIN_WIDTH,
+  INSPECTOR_MAX_WIDTH,
   DOCK_MIN_HEIGHT,
   DOCK_MAX_HEIGHT,
   DOCK_MIN_WIDTH,
   DOCK_MAX_WIDTH,
 } from "./utils/workspacePreferences";
+import {
+  loadActiveProject,
+  saveActiveProject,
+} from "./utils/projectStorage";
+import { createEmptyProjectDocument } from "./types/project";
 
 import {
   componentToDisplayParams,
@@ -40,7 +50,6 @@ import { computeCircuitRouting } from "./utils/wireGeometry";
 
 
 const WorkspaceApp: React.FC = () => {
-  const [analysisMode, setAnalysisMode] = useState<AnalysisMode>("Auto");
   const [preferences, setPreferences] = useState<WorkspacePreferences>(() =>
     loadWorkspacePreferences(),
   );
@@ -49,6 +58,9 @@ const WorkspaceApp: React.FC = () => {
   const [isPropertiesOpen, setIsPropertiesOpen] = useState<boolean>(false);
   const [isComponentBrowserOpen, setIsComponentBrowserOpen] = useState<boolean>(false);
   const [isContextMenuOpen, setIsContextMenuOpen] = useState<boolean>(false);
+  const [isHelpOpen, setIsHelpOpen] = useState<boolean>(false);
+  const [isWaveformStudioOpen, setIsWaveformStudioOpen] = useState<boolean>(false);
+  const [isWaveformStudioMinimized, setIsWaveformStudioMinimized] = useState<boolean>(false);
   const [canvasManipulation, setCanvasManipulation] = useState<ActiveManipulationState>({
     activeSources: new Set(),
     isManipulating: false,
@@ -112,27 +124,27 @@ const WorkspaceApp: React.FC = () => {
     }));
   };
 
-  const handleToggleDockPosition = () => {
+  const handleInspectorResize = (newWidth: number) => {
     setPreferences((prev) => ({
       ...prev,
-      dockPosition: prev.dockPosition === "bottom" ? "right" : "bottom",
+      inspectorWidth: newWidth,
       activePreset: "custom",
     }));
   };
+
+  const handleToggleInspector = () => {
+    setPreferences((prev) => ({
+      ...prev,
+      isInspectorCollapsed: !prev.isInspectorCollapsed,
+      activePreset: "custom",
+    }));
+  };
+  void handleToggleInspector;
 
   const handleToggleDockCollapse = () => {
     setPreferences((prev) => ({
       ...prev,
       isDockCollapsed: !prev.isDockCollapsed,
-      activePreset: "custom",
-    }));
-  };
-
-  const handleToggleDockMaximize = () => {
-    setPreferences((prev) => ({
-      ...prev,
-      isDockMaximized: !prev.isDockMaximized,
-      isDockCollapsed: false,
       activePreset: "custom",
     }));
   };
@@ -166,12 +178,67 @@ const WorkspaceApp: React.FC = () => {
     () => computeCircuitRouting(editor.circuit),
     [editor.circuit],
   );
+
+  // Properties Inspector is visible only when properties are explicitly open AND an element is selected
+  const hasSelectedElement = Boolean(
+    editor.selectedComponentId ||
+    editor.selectedJunctionId ||
+    editor.selectedConnectionId ||
+    editor.selectedGroupId ||
+    (editor.selectedNodeIds && editor.selectedNodeIds.size > 0) ||
+    (editor.selectedEdgeIds && editor.selectedEdgeIds.size > 0)
+  );
+  const effectiveInspectorCollapsed = preferences.isInspectorCollapsed || isNarrowScreen || !isPropertiesOpen || !hasSelectedElement;
+  const effectiveInspectorWidth = effectiveInspectorCollapsed ? 0 : preferences.inspectorWidth;
+
+  // IndexedDB Project Persistence: Load project on mount
+  const isLoadedRef = useRef(false);
+  useEffect(() => {
+    let isMounted = true;
+    async function initStorage() {
+      try {
+        const stored = await loadActiveProject(editor.circuit);
+        if (isMounted && stored) {
+          editor.loadProject(stored.circuit, stored.presentation.groups);
+        }
+      } catch {
+        // Safe fallback to default circuit
+      } finally {
+        if (isMounted) isLoadedRef.current = true;
+      }
+    }
+    void initStorage();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isLoadedRef.current) return;
+    const timer = setTimeout(() => {
+      const projectDoc = createEmptyProjectDocument(editor.circuit);
+      projectDoc.presentation.groups = editor.groups;
+      void saveActiveProject(projectDoc);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [editor.circuit, editor.groups]);
+
   const simulation = useSimulation({
     circuit: editor.circuit,
     unroutableConnectionIds: routing.unroutableConnectionIds,
     isManipulating: canvasManipulation.isManipulating,
     manipulationReason: canvasManipulation.reason,
   });
+
+  // Automatically open Waveform Studio when transient simulation finishes with results
+  useEffect(() => {
+    if (simulation.snapshot?.mode === "transient") {
+      setIsWaveformStudioOpen(true);
+      setIsWaveformStudioMinimized(false);
+    }
+  }, [simulation.snapshot]);
+
+
   const { setCenter, getZoom } = useReactFlow();
 
   const selectedInstance = useMemo(
@@ -195,7 +262,6 @@ const WorkspaceApp: React.FC = () => {
   }, [selectedInstance]);
 
   const handleAnalysisModeChange = (mode: AnalysisMode) => {
-    setAnalysisMode(mode);
     if (mode === "Auto") {
       editor.resetToAutoMode();
     } else {
@@ -204,12 +270,12 @@ const WorkspaceApp: React.FC = () => {
   };
 
   const handleResetToAutoMode = () => {
-    setAnalysisMode("Auto");
     editor.resetToAutoMode();
   };
 
   const handleSelectPlacedComponent = (id: string) => {
     editor.setSelectedComponentId(id);
+    setIsPropertiesOpen(true);
     setActivePlacementItem(null);
     const comp = editor.circuit.components.find((c) => c.id === id);
     if (comp?.visual?.position) {
@@ -293,6 +359,26 @@ const WorkspaceApp: React.FC = () => {
         return;
       }
 
+      // 4. F2 shortcut: Rename Group if a group or group element is selected
+      if (event.key === "F2" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (isEditableTarget(event.target)) return;
+        // Check if there is an active group selected
+        const selGroup = editor.groups.find((g) => {
+          if (editor.selectedGroupId === g.id) return true;
+          if (editor.selectedNodeIds.size > 0 && Array.from(editor.selectedNodeIds).every((id) => g.memberIds.includes(id))) {
+            return true;
+          }
+          return false;
+        });
+        if (selGroup) {
+          event.preventDefault();
+          const newName = window.prompt("Rename group:", selGroup.name);
+          if (newName && newName.trim()) {
+            editor.renameGroup(selGroup.id, newName.trim());
+          }
+        }
+        return;
+      }
       // 3. Smart Assistance Shortcut (Alt+S)
       if (
         event.altKey &&
@@ -304,6 +390,45 @@ const WorkspaceApp: React.FC = () => {
         event.preventDefault();
         event.stopPropagation();
         handleToggleSmartAssistance();
+        return;
+      }
+
+      // 4. Edit Parameter Shortcut ('e' or 'E') when an element is selected
+      if (
+        (event.key === "e" || event.key === "E") &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey
+      ) {
+        if (isEditableTarget(event.target)) return;
+        if (
+          editor.selectedComponentId ||
+          editor.selectedJunctionId ||
+          editor.selectedConnectionId ||
+          editor.selectedGroupId ||
+          (editor.selectedNodeIds && editor.selectedNodeIds.size > 0) ||
+          (editor.selectedEdgeIds && editor.selectedEdgeIds.size > 0)
+        ) {
+          event.preventDefault();
+          setIsPropertiesOpen(true);
+          setTimeout(() => {
+            const input = document.getElementById("cb-prop-primary-val") as HTMLInputElement | null;
+            if (input) {
+              input.focus();
+              input.select();
+            }
+          }, 30);
+          return;
+        }
+      }
+      // 5. Help Panel Shortcut (Ctrl/Cmd + H or '?')
+      if (
+        ((event.ctrlKey || event.metaKey) && (event.key === "h" || event.key === "H")) ||
+        (!event.ctrlKey && !event.metaKey && !event.altKey && event.key === "?")
+      ) {
+        if (isEditableTarget(event.target)) return;
+        event.preventDefault();
+        setIsHelpOpen((prev) => !prev);
         return;
       }
     };
@@ -323,28 +448,24 @@ const WorkspaceApp: React.FC = () => {
         display: "grid",
         gridTemplateAreas: isBottomDock
           ? `
-              "toolbar toolbar"
-              "sidebar canvas"
-              "dock    dock"
+              "toolbar toolbar   toolbar"
+              "sidebar canvas    inspector"
+              "dock    dock      dock"
             `
           : `
-              "toolbar toolbar toolbar"
-              "sidebar canvas  dock"
+              "toolbar toolbar   toolbar   toolbar"
+              "sidebar canvas    inspector dock"
             `,
         gridTemplateColumns: isBottomDock
-          ? `${effectiveSidebarWidth}px 1fr`
-          : preferences.isDockMaximized
-          ? `${effectiveSidebarWidth}px minmax(80px, 15%) 1fr`
-          : `${effectiveSidebarWidth}px 1fr ${
+          ? `${effectiveSidebarWidth}px 1fr ${effectiveInspectorWidth}px`
+          : `${effectiveSidebarWidth}px 1fr ${effectiveInspectorWidth}px ${
               preferences.isDockCollapsed ? 38 : preferences.dockWidth
             }px`,
         gridTemplateRows: isBottomDock
-          ? preferences.isDockMaximized
-            ? "var(--toolbar-height, 52px) minmax(80px, 15%) 1fr"
-            : `var(--toolbar-height, 52px) 1fr ${
-                preferences.isDockCollapsed ? 38 : preferences.dockHeight
-              }px`
-          : "var(--toolbar-height, 52px) 1fr",
+          ? `var(--toolbar-height, 36px) 1fr ${
+              preferences.isDockCollapsed ? 38 : preferences.dockHeight
+            }px`
+          : "var(--toolbar-height, 36px) 1fr",
       }}
     >
       <header style={{ gridArea: "toolbar" }} className="w-full">
@@ -371,7 +492,9 @@ const WorkspaceApp: React.FC = () => {
             t_stop_s: editor.circuit.analysis.t_stop_s,
             t_step_s: editor.circuit.analysis.t_step_s,
           }}
-          onTransientGridChange={editor.setTransientTimeGrid}
+          onTransientGridChange={({ t_stop_s, t_step_s }) => {
+            editor.setTransientTimeGrid(t_stop_s, t_step_s);
+          }}
           onResetTransientGrid={editor.resetTransientTimeGrid}
           onSnapTransientGrid={editor.snapTransientTimeGridToIntegerStep}
           canSimulate={simulation.canSimulate}
@@ -389,6 +512,12 @@ const WorkspaceApp: React.FC = () => {
           onSelectPreset={handleSelectPreset}
           smartAssistanceEnabled={preferences.smartAssistanceEnabled}
           onToggleSmartAssistance={handleToggleSmartAssistance}
+          onOpenHelp={() => setIsHelpOpen(true)}
+          onOpenWaveformStudio={() => {
+            setIsWaveformStudioOpen(true);
+            setIsWaveformStudioMinimized(false);
+          }}
+          hasTransientResults={simulation.snapshot?.mode === "transient"}
         />
       </header>
 
@@ -402,18 +531,52 @@ const WorkspaceApp: React.FC = () => {
         className="relative h-full flex flex-row overflow-hidden"
       >
         <div className="flex-1 h-full min-w-0 overflow-hidden">
-          <ComponentLibrary
-            activePlacementItem={activePlacementItem}
-            selectedComponent={activePlacementItem}
+          <WorkspaceSidebar
             placedComponents={editor.circuit.components}
+            junctions={editor.circuit.junctions}
+            connections={editor.circuit.connections}
+            groups={editor.groups}
             selectedComponentId={editor.selectedComponentId}
-            onSelectPlacedComponent={handleSelectPlacedComponent}
-            onSelectComponent={(item) => {
-              setActivePlacementItem((prev) => (prev?.id === item?.id ? null : item));
-              setPlacementRotation(0);
+            selectedNodeIds={editor.selectedNodeIds as Set<string>}
+            selectedEdgeIds={editor.selectedEdgeIds as Set<string>}
+            selectedGroupId={editor.selectedGroupId}
+            onSelectPlacedComponent={(id, shiftKey) => {
+              if (shiftKey) {
+                const next = new Set(editor.selectedNodeIds);
+                if (next.has(id)) next.delete(id);
+                else next.add(id);
+                editor.setSelectedNodeIds(next);
+              } else {
+                handleSelectPlacedComponent(id);
+              }
+            }}
+            onSelectJunction={(id, shiftKey) => {
+              if (shiftKey) {
+                const next = new Set(editor.selectedNodeIds);
+                if (next.has(id)) next.delete(id);
+                else next.add(id);
+                editor.setSelectedNodeIds(next);
+              } else {
+                editor.setSelectedNodeIds(new Set([id]));
+                editor.setSelectedEdgeIds(new Set());
+              }
+            }}
+            onSelectConnection={(id, shiftKey) => {
+              if (shiftKey) {
+                const next = new Set(editor.selectedEdgeIds);
+                if (next.has(id)) next.delete(id);
+                else next.add(id);
+                editor.setSelectedEdgeIds(next);
+              } else {
+                editor.setSelectedConnectionId(id);
+              }
+            }}
+            onSelectGroup={(groupId) => {
+              editor.selectGroup(groupId);
             }}
             isCollapsed={effectiveSidebarCollapsed}
             onToggleCollapse={handleToggleSidebar}
+            onOpenComponentBrowser={() => setIsComponentBrowserOpen(true)}
           />
         </div>
         {!effectiveSidebarCollapsed && (
@@ -512,8 +675,83 @@ const WorkspaceApp: React.FC = () => {
           canRedo={editor.canRedo}
           onUndo={editor.undo}
           onRedo={editor.redo}
+          onCreateGroup={editor.createGroup}
+          onUngroup={(groupId) => {
+            const targetId = groupId || editor.selectedGroupId;
+            if (targetId) {
+              editor.ungroup(targetId);
+            }
+          }}
         />
       </div>
+
+      <aside
+        id="workspace-inspector"
+        style={{
+          gridArea: "inspector",
+          width: effectiveInspectorWidth,
+          display: effectiveInspectorCollapsed ? "none" : "flex",
+        }}
+        className="relative h-full flex flex-row overflow-hidden"
+      >
+        {!effectiveInspectorCollapsed && (
+          <PanelSplitter
+            id="inspector-splitter"
+            ariaLabel="Inspector Resize Handle"
+            ariaControls="workspace-inspector"
+            width={preferences.inspectorWidth}
+            minWidth={INSPECTOR_MIN_WIDTH}
+            maxWidth={INSPECTOR_MAX_WIDTH}
+            onResize={handleInspectorResize}
+          />
+        )}
+        <div className="flex-1 h-full min-w-0 overflow-hidden">
+          <ContextualInspector
+            selectedComponent={selectedInstance}
+            selectedJunction={
+              editor.selectedJunctionId
+                ? editor.circuit.junctions.find((j) => j.id === editor.selectedJunctionId) ?? null
+                : null
+            }
+            selectedConnection={
+              editor.selectedConnectionId
+                ? editor.circuit.connections.find((c) => c.id === editor.selectedConnectionId) ?? null
+                : null
+            }
+            selectedGroup={
+              editor.selectedGroupId
+                ? editor.groups.find((g) => g.id === editor.selectedGroupId) ?? null
+                : null
+            }
+            selectedNodeIds={editor.selectedNodeIds as Set<string>}
+            selectedEdgeIds={editor.selectedEdgeIds as Set<string>}
+            allComponents={editor.circuit.components}
+            allJunctions={editor.circuit.junctions}
+            allConnections={editor.circuit.connections}
+            allGroups={editor.groups}
+            currentParams={currentParams}
+            isPropertiesOpen={isPropertiesOpen}
+            onUpdateParams={(params) => {
+              if (selectedInstance) {
+                editor.updateComponentParams(selectedInstance.id, params);
+              }
+            }}
+            onCreateGroup={editor.createGroup}
+            onUngroup={editor.ungroup}
+            onRenameGroup={editor.renameGroup}
+            onRemoveFromGroup={editor.removeFromGroup}
+            onDeleteSelected={() => {
+              editor.deleteSelectedElements(
+                new Set(editor.selectedNodeIds),
+                new Set(editor.selectedEdgeIds),
+              );
+            }}
+            onClose={() => {
+              setIsPropertiesOpen(false);
+            }}
+          />
+        </div>
+      </aside>
 
       <section
         id="workspace-dock"
@@ -524,7 +762,7 @@ const WorkspaceApp: React.FC = () => {
             : "h-full shrink-0 relative flex flex-row"
         }
       >
-        {!preferences.isDockCollapsed && !preferences.isDockMaximized && (
+        {!preferences.isDockCollapsed && (
           <DockSplitter
             orientation={isBottomDock ? "horizontal" : "vertical"}
             size={isBottomDock ? preferences.dockHeight : preferences.dockWidth}
@@ -537,12 +775,9 @@ const WorkspaceApp: React.FC = () => {
           key="results-dock-singleton"
           simulation={simulation}
           circuit={editor.circuit}
-          dockPosition={preferences.dockPosition}
-          onToggleDockPosition={handleToggleDockPosition}
+          dockPosition="bottom"
           isCollapsed={preferences.isDockCollapsed}
           onToggleCollapse={handleToggleDockCollapse}
-          isMaximized={preferences.isDockMaximized}
-          onToggleMaximize={handleToggleDockMaximize}
           dockHeight={preferences.dockHeight}
           dockWidth={preferences.dockWidth}
         />
@@ -553,6 +788,20 @@ const WorkspaceApp: React.FC = () => {
         onClose={() => setIsComponentBrowserOpen(false)}
         onSelectComponent={handleSelectFromBrowser}
         activePlacementItemId={activePlacementItem?.id}
+      />
+
+      <KeyboardHelpPanel
+        isOpen={isHelpOpen}
+        onClose={() => setIsHelpOpen(false)}
+      />
+
+      <WaveformStudioModal
+        isOpen={isWaveformStudioOpen}
+        onClose={() => setIsWaveformStudioOpen(false)}
+        isMinimized={isWaveformStudioMinimized}
+        onToggleMinimize={() => setIsWaveformStudioMinimized((prev) => !prev)}
+        simulation={simulation}
+        circuit={editor.circuit}
       />
     </div>
   );

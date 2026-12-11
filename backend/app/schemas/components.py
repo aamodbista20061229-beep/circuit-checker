@@ -21,6 +21,7 @@ class ComponentType(str, Enum):
     AC_VOLTAGE_SOURCE = "ac_voltage_source"
     DC_CURRENT_SOURCE = "dc_current_source"
     AC_CURRENT_SOURCE = "ac_current_source"
+    SWITCH = "switch"
     GROUND = "ground"
 
 
@@ -123,6 +124,44 @@ class GroundParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class SwitchEvent(BaseModel):
+    """Timed state transition event for an SPST switch."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    time_s: PositiveFiniteFloat
+    target_state: Literal["open", "closed"]
+
+
+class SwitchParams(BaseModel):
+    """SPST switch parameters including initial state and scheduled transition events."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    initial_state: Literal["open", "closed"] = "open"
+    events: list[SwitchEvent] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_events(self) -> "SwitchParams":
+        if not self.events:
+            return self
+
+        # Check positive finite, unique times, and chronological order
+        prev_time = 0.0
+        seen_times: set[float] = set()
+        for i, ev in enumerate(self.events):
+            t = ev.time_s
+            if t in seen_times:
+                raise ValueError(f"Duplicate switch event time {t}s at index {i}.")
+            seen_times.add(t)
+            if t < prev_time:
+                raise ValueError(
+                    f"Switch events must be chronologically ordered. Event at index {i} ({t}s) occurs before previous ({prev_time}s)."
+                )
+            prev_time = t
+        return self
+
+
 class _ComponentBase(BaseModel):
     """Shared structural fields and terminal-uniqueness checks for components."""
 
@@ -192,6 +231,11 @@ class GroundComponent(_ComponentBase):
     terminals: list[Terminal] = Field(min_length=1, max_length=1)
 
 
+class SwitchComponent(_TwoTerminalComponentBase):
+    type: Literal[ComponentType.SWITCH] = ComponentType.SWITCH
+    parameters: SwitchParams = Field(default_factory=SwitchParams)
+
+
 Component = Annotated[
     ResistorComponent
     | CapacitorComponent
@@ -200,6 +244,7 @@ Component = Annotated[
     | ACVoltageSourceComponent
     | DCCurrentSourceComponent
     | ACCurrentSourceComponent
+    | SwitchComponent
     | GroundComponent,
     Field(discriminator="type"),
 ]

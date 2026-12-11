@@ -73,9 +73,8 @@ describe("Browser Verification & Interactive Workflow Tests", () => {
   it("verifies drag reconciliation never discards pending positions on rapid updates", () => {
     const { container } = render(<App />);
 
-    // Place a resistor via library + pane click
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
+    // Place a resistor via shortcut 1 + pane click
+    fireEvent.keyDown(window, { key: "1" });
     const pane = container.querySelector(".react-flow__pane");
     expect(pane).not.toBeNull();
     fireEvent.click(pane!);
@@ -108,9 +107,8 @@ describe("Browser Verification & Interactive Workflow Tests", () => {
   it("verifies E shortcut opens and focuses the parameter editor", () => {
     const { container } = render(<App />);
 
-    // Place a resistor via library + pane click
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
+    // Place a resistor via shortcut 1 + pane click
+    fireEvent.keyDown(window, { key: "1" });
     const pane = container.querySelector(".react-flow__pane");
     expect(pane).not.toBeNull();
     fireEvent.click(pane!);
@@ -314,9 +312,8 @@ describe("Browser Verification & Interactive Workflow Tests", () => {
   it("disables Run Simulation button in App during wire drafting and restores on Escape", () => {
     const { container } = render(<App />);
 
-    // Place a resistor
-    const resistorBtn = screen.getByRole("button", { name: /resistor/i });
-    fireEvent.click(resistorBtn);
+    // Place a resistor via shortcut 1 + pane click
+    fireEvent.keyDown(window, { key: "1" });
     const pane = container.querySelector(".react-flow__pane");
     expect(pane).not.toBeNull();
     fireEvent.click(pane!);

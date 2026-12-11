@@ -9,6 +9,8 @@ export type LayoutPresetId =
 export interface WorkspacePreferences {
   sidebarWidth: number;
   isSidebarCollapsed: boolean;
+  inspectorWidth: number;
+  isInspectorCollapsed: boolean;
   dockPosition: DockPosition;
   dockHeight: number;
   dockWidth: number;
@@ -23,6 +25,10 @@ export const WORKSPACE_PREFERENCES_KEY = "cb_workspace_preferences_v1";
 export const SIDEBAR_MIN_WIDTH = 240;
 export const SIDEBAR_MAX_WIDTH = 420;
 export const SIDEBAR_DEFAULT_WIDTH = 280;
+
+export const INSPECTOR_MIN_WIDTH = 240;
+export const INSPECTOR_MAX_WIDTH = 420;
+export const INSPECTOR_DEFAULT_WIDTH = 280;
 
 export const DOCK_MIN_HEIGHT = 160;
 export const DOCK_MAX_HEIGHT = 600;
@@ -41,6 +47,8 @@ export function clamp(value: number, min: number, max: number): number {
 export const DEFAULT_WORKSPACE_PREFERENCES: WorkspacePreferences = {
   sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
   isSidebarCollapsed: false,
+  inspectorWidth: INSPECTOR_DEFAULT_WIDTH,
+  isInspectorCollapsed: false,
   dockPosition: "bottom",
   dockHeight: DOCK_DEFAULT_HEIGHT,
   dockWidth: DOCK_DEFAULT_WIDTH,
@@ -141,6 +149,16 @@ export function loadWorkspacePreferences(): WorkspacePreferences {
         ? parsed.isSidebarCollapsed
         : DEFAULT_WORKSPACE_PREFERENCES.isSidebarCollapsed;
 
+    const inspectorWidth =
+      typeof parsed.inspectorWidth === "number"
+        ? clamp(parsed.inspectorWidth, INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH)
+        : INSPECTOR_DEFAULT_WIDTH;
+
+    const isInspectorCollapsed =
+      typeof parsed.isInspectorCollapsed === "boolean"
+        ? parsed.isInspectorCollapsed
+        : DEFAULT_WORKSPACE_PREFERENCES.isInspectorCollapsed;
+
     const dockPosition: DockPosition =
       parsed.dockPosition === "right" ? "right" : "bottom";
 
@@ -183,6 +201,8 @@ export function loadWorkspacePreferences(): WorkspacePreferences {
     return {
       sidebarWidth,
       isSidebarCollapsed,
+      inspectorWidth,
+      isInspectorCollapsed,
       dockPosition,
       dockHeight,
       dockWidth,
