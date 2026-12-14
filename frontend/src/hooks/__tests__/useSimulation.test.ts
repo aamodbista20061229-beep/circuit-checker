@@ -1412,5 +1412,115 @@ describe("useSimulation hook (Task 14 Phase 4)", () => {
       expect(validateCircuit).toHaveBeenCalledTimes(1);
       expect(simulateCircuit).toHaveBeenCalledTimes(1);
     });
+
+    it("38. marks previous snapshot as stale when a subsequent simulation attempt fails validation", async () => {
+      vi.mocked(validateCircuit).mockResolvedValue(createMockValidationSuccess());
+      vi.mocked(simulateCircuit).mockResolvedValue(createMockSimulationSuccess());
+
+      const circuit = createMockCircuit();
+      const { result } = renderHook(() => useSimulation({ circuit }));
+
+      // Run 1: Succeeds
+      await act(async () => {
+        await result.current.runSimulation();
+      });
+
+      expect(result.current.status).toBe("success");
+      expect(result.current.snapshot).not.toBeNull();
+      expect(result.current.isStale).toBe(false);
+
+      // Run 2: Validation fails with blocking error
+      const errorResponse: ValidationResponse = {
+        circuit_id: "test-circuit-1",
+        is_valid: false,
+        readiness: { dc: false, ac: false, transient: false },
+        diagnostics: [
+          {
+            code: "MISSING_GROUND",
+            message: "Missing ground reference",
+            severity: "error",
+            component_ids: [],
+            node_ids: [],
+          },
+        ],
+      };
+      vi.mocked(validateCircuit).mockResolvedValue(errorResponse);
+
+      await act(async () => {
+        await result.current.runSimulation();
+      });
+
+      expect(result.current.status).toBe("error");
+      expect(simulateCircuit).toHaveBeenCalledTimes(1); // Not called for run 2
+      expect(result.current.snapshot).not.toBeNull(); // Retained
+      expect(result.current.isStale).toBe(true); // Marked stale!
+    });
+
+    it("39. prevents incoming remote simulation result from overwriting active local simulation", async () => {
+      const deferred = createDeferred<SimulationResponse>();
+      vi.mocked(validateCircuit).mockResolvedValue(createMockValidationSuccess());
+      vi.mocked(simulateCircuit).mockReturnValue(deferred.promise);
+
+      const circuit = createMockCircuit();
+      const { result } = renderHook(() => useSimulation({ circuit }));
+
+      // Trigger local simulation - remains pending in simulating state
+      let runPromise: Promise<SimulationResponse | null>;
+      act(() => {
+        runPromise = result.current.runSimulation();
+      });
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(result.current.isSimulating).toBe(true);
+      expect(result.current.status).toBe("simulating");
+      expect(result.current.latestResult).toBeNull();
+      expect(result.current.snapshot).toBeNull();
+
+      // Create a distinct remote simulation result
+      const remoteResponse: SimulationResponse = {
+        ...createMockSimulationSuccess(),
+        run_id: "remote-run-999",
+      };
+
+      // Attempt to apply remote result while local run is active
+      let applied = false;
+      act(() => {
+        applied = result.current.applySharedSimulationResult(remoteResponse);
+      });
+
+      // Must return false and leave state completely untouched
+      expect(applied).toBe(false);
+      expect(result.current.isSimulating).toBe(true);
+      expect(result.current.status).toBe("simulating");
+      expect(result.current.latestResult).toBeNull();
+      expect(result.current.snapshot).toBeNull();
+
+      // Attempt to apply remote failure while local run is active
+      act(() => {
+        result.current.applySharedSimulationFailure({
+          code: "REMOTE_FAIL",
+          message: "Remote solver failed",
+        });
+      });
+
+      // Must not overwrite active status with error
+      expect(result.current.status).toBe("simulating");
+      expect(result.current.error).toBeNull();
+
+      // Now resolve local simulation
+      const localResponse = createMockSimulationSuccess();
+      await act(async () => {
+        deferred.resolve(localResponse);
+        await runPromise;
+      });
+
+      // Local run succeeds and its own result is committed
+      expect(result.current.status).toBe("success");
+      expect(result.current.latestResult?.run_id).toBe("run-test-123");
+      expect(result.current.snapshot).not.toBeNull();
+    });
   });
 });

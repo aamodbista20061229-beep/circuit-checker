@@ -14,6 +14,7 @@ from app.api.router import build_api_v1_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, normalize_request_id, request_id_var
+from app.core.process_lock import acquire_process_lock, get_lock_path_for_database_url, release_process_lock
 
 logger = logging.getLogger("circuit_checker.http")
 HEALTH_QUIET_PATHS = {"/health", "/api/health", "/api/v1/health"}
@@ -82,8 +83,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings.app_env,
         settings.api_v1_prefix,
     )
-    yield
-    app_logger.info("Shutting down %s", settings.app_name)
+    lock_path = get_lock_path_for_database_url(settings.database_url)
+    lock_fd = None
+    if lock_path is not None:
+        try:
+            lock_fd = acquire_process_lock(lock_path)
+            app.state.process_lock_fd = lock_fd
+        except Exception as exc:
+            app_logger.critical("Failed to acquire single-process database lock: %s", exc)
+            raise
+    try:
+        yield
+    finally:
+        if lock_fd is not None:
+            release_process_lock(lock_fd)
+            app.state.process_lock_fd = None
+        app_logger.info("Shutting down %s", settings.app_name)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

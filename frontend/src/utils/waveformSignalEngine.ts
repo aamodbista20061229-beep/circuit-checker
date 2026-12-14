@@ -38,9 +38,16 @@ export interface SignalDefinition {
   unit: string;
   values: number[]; // Guaranteed raw or smoothed values (NaN indicates discontinuity/undefined)
   rawValues: number[]; // Always untouched raw calculated samples
+  displayValues?: number[];
   isDiscontinuous?: boolean;
   discontinuityIndices?: number[];
   category: "Voltage" | "Current" | "Derivatives" | "Power & Energy" | "System";
+  color?: string;
+  lineWidth?: number;
+  lineStyle?: "solid" | "dashed" | "dotted";
+  pointMarkers?: boolean;
+  visible?: boolean;
+  isSmoothed?: boolean;
 }
 
 export interface SignalMetrics {
@@ -50,11 +57,14 @@ export interface SignalMetrics {
   mean: number;
   rms: number;
   peakTime: number | null;
-  riseTime: number | null; // 10% to 90%
-  fallTime: number | null; // 90% to 10%
-  settlingTime: number | null; // Within 2% band of final value
+  riseTime: number | null; // 10% to 90% (only valid for monotonic / step transitions)
+  fallTime: number | null; // 90% to 10% (only valid for monotonic / step transitions)
+  settlingTime: number | null; // Within 2% band of final value (step transitions only)
   estimatedFrequencyHz: number | null;
+  estimatedPeriod_s: number | null;
   overshootPercent: number | null;
+  isStepResponse: boolean;
+  isPeriodic: boolean;
 }
 
 export interface SwitchingInterval {
@@ -272,8 +282,22 @@ export function computeCumulativeIntegral(
   return integral;
 }
 
+export type SmoothingMethod = "moving_average" | "gaussian" | "savitzky_golay";
+
+export interface SmoothingConfig {
+  enabled: boolean;
+  method: SmoothingMethod;
+  windowSize: number; // Odd number >= 3
+}
+
+export const DEFAULT_SMOOTHING_CONFIG: SmoothingConfig = {
+  enabled: false,
+  method: "moving_average",
+  windowSize: 5,
+};
+
 /**
- * Moving-average smoothing filter (window size = 5, preserving length and endpoints).
+ * Moving-average smoothing filter preserving array length.
  * Operates strictly on a copy and never mutates original samples.
  */
 export function applyMovingAverageSmoothing(
@@ -284,7 +308,7 @@ export function applyMovingAverageSmoothing(
   if (n < windowSize) return [...values];
 
   const result = new Array<number>(n);
-  const half = Math.floor(windowSize / 2);
+  const half = Math.floor(Math.max(3, windowSize) / 2);
 
   for (let i = 0; i < n; i++) {
     let sum = 0;
@@ -293,7 +317,7 @@ export function applyMovingAverageSmoothing(
       const idx = i + w;
       if (idx >= 0 && idx < n) {
         const val = values[idx];
-        if (isFinite(val)) {
+        if (val !== undefined && isFinite(val) && !isNaN(val)) {
           sum += val;
           count++;
         }
@@ -306,7 +330,125 @@ export function applyMovingAverageSmoothing(
 }
 
 /**
+ * Gaussian smoothing filter.
+ */
+export function applyGaussianSmoothing(
+  values: readonly number[],
+  windowSize = 5,
+  sigma = 1.0
+): number[] {
+  const n = values.length;
+  if (n < windowSize) return [...values];
+
+  const half = Math.floor(Math.max(3, windowSize) / 2);
+  const weights: number[] = [];
+  let weightSum = 0;
+  for (let w = -half; w <= half; w++) {
+    const weight = Math.exp(-(w * w) / (2 * sigma * sigma));
+    weights.push(weight);
+    weightSum += weight;
+  }
+  const normWeights = weights.map((w) => w / weightSum);
+
+  const result = new Array<number>(n);
+  for (let i = 0; i < n; i++) {
+    let sum = 0;
+    let count = 0;
+    let activeWeightSum = 0;
+    for (let w = -half; w <= half; w++) {
+      const idx = i + w;
+      if (idx >= 0 && idx < n) {
+        const val = values[idx];
+        if (val !== undefined && isFinite(val) && !isNaN(val)) {
+          const wt = normWeights[w + half];
+          sum += val * wt;
+          activeWeightSum += wt;
+          count++;
+        }
+      }
+    }
+    result[i] = activeWeightSum > 0 ? sum / activeWeightSum : values[i];
+  }
+
+  return result;
+}
+
+/**
+ * Savitzky-Golay quadratic/cubic 5-point smoothing filter:
+ * [-3, 12, 17, 12, -3] / 35.
+ */
+export function applySavitzkyGolaySmoothing(values: readonly number[]): number[] {
+  const n = values.length;
+  if (n < 5) return [...values];
+
+  const result = new Array<number>(n);
+  const coeffs = [-3, 12, 17, 12, -3];
+  const norm = 35;
+
+  // Endpoints using 3-point moving average
+  result[0] = values[0];
+  result[1] = isFinite(values[0]) && isFinite(values[1]) && isFinite(values[2])
+    ? (values[0] + values[1] + values[2]) / 3
+    : values[1];
+
+  for (let i = 2; i < n - 2; i++) {
+    let sum = 0;
+    let valid = true;
+    for (let k = -2; k <= 2; k++) {
+      const v = values[i + k];
+      if (!isFinite(v)) {
+        valid = false;
+        break;
+      }
+      sum += coeffs[k + 2] * v;
+    }
+    result[i] = valid ? sum / norm : values[i];
+  }
+
+  result[n - 2] = isFinite(values[n - 3]) && isFinite(values[n - 2]) && isFinite(values[n - 1])
+    ? (values[n - 3] + values[n - 2] + values[n - 1]) / 3
+    : values[n - 2];
+  result[n - 1] = values[n - 1];
+
+  return result;
+}
+
+/**
+ * Applies the selected smoothing method according to config.
+ */
+export function applyConfiguredSmoothing(
+  values: readonly number[],
+  config: boolean | Partial<SmoothingConfig>
+): number[] {
+  if (!config) return [...values];
+  const resolved: SmoothingConfig = typeof config === "boolean"
+    ? { enabled: config, method: "moving_average", windowSize: 5 }
+    : { ...DEFAULT_SMOOTHING_CONFIG, ...config };
+
+  if (!resolved.enabled) return [...values];
+
+  switch (resolved.method) {
+    case "gaussian":
+      return applyGaussianSmoothing(values, resolved.windowSize);
+    case "savitzky_golay":
+      return applySavitzkyGolaySmoothing(values);
+    case "moving_average":
+    default:
+      return applyMovingAverageSmoothing(values, resolved.windowSize);
+  }
+}
+
+/**
  * Calculates engineering measurements from a waveform time series.
+ *
+ * Requirements:
+ * 1. Nonuniform time-weighted Mean and RMS via piecewise linear trapezoidal integration.
+ * 2. Proper frequency and period detection: validates periodicity and cycle consistency;
+ *    returns null for DC, aperiodic transients, or step responses.
+ * 3. Step response metrics (rise time, fall time, settling time, overshoot) are strictly gated:
+ *    they are reported ONLY when the waveform exhibits a genuine step/pulse transition.
+ *    For periodic signals (like sine waves) or constant DC, they return null.
+ * 4. Preserves immutability of simulation samples.
  */
 export function calculateSignalMetrics(
   timePoints: readonly number[],
@@ -315,7 +457,7 @@ export function calculateSignalMetrics(
   const validPairs: { t: number; v: number }[] = [];
   for (let i = 0; i < timePoints.length; i++) {
     const val = values[i];
-    if (isFinite(val)) {
+    if (val !== undefined && isFinite(val) && !isNaN(val)) {
       validPairs.push({ t: timePoints[i], v: val });
     }
   }
@@ -331,15 +473,36 @@ export function calculateSignalMetrics(
       riseTime: null,
       fallTime: null,
       settlingTime: null,
-      overshootPercent: null,
       estimatedFrequencyHz: null,
+      estimatedPeriod_s: null,
+      overshootPercent: null,
+      isStepResponse: false,
+      isPeriodic: false,
+    };
+  }
+
+  if (validPairs.length === 1) {
+    const v0 = validPairs[0].v;
+    return {
+      min: v0,
+      max: v0,
+      pkToPk: 0,
+      mean: v0,
+      rms: Math.abs(v0),
+      peakTime: validPairs[0].t,
+      riseTime: null,
+      fallTime: null,
+      settlingTime: null,
+      estimatedFrequencyHz: null,
+      estimatedPeriod_s: null,
+      overshootPercent: null,
+      isStepResponse: false,
+      isPeriodic: false,
     };
   }
 
   let min = Infinity;
   let max = -Infinity;
-  let sum = 0;
-  let sumSq = 0;
   let peakTime: number | null = null;
 
   for (let i = 0; i < validPairs.length; i++) {
@@ -349,112 +512,140 @@ export function calculateSignalMetrics(
       max = v;
       peakTime = t;
     }
-    sum += v;
-    sumSq += v * v;
   }
 
-  const n = validPairs.length;
-  const mean = sum / n;
-  const rms = Math.sqrt(sumSq / n);
   const pkToPk = max - min;
 
-  // Rise Time (10% to 90%) and Fall Time (90% to 10%)
-  const lowThreshold = min + 0.1 * pkToPk;
-  const highThreshold = min + 0.9 * pkToPk;
+  // Time-weighted Mean and RMS for nonuniform time-steps:
+  // integral(y(t) dt) = sum( (y_i + y_{i+1})/2 * dt )
+  // integral(y(t)^2 dt) = sum( (y_i^2 + y_i*y_{i+1} + y_{i+1}^2)/3 * dt )
+  let weightedIntegral = 0;
+  let weightedIntegralSq = 0;
+  let totalTime = 0;
 
-  let t10: number | null = null;
-  let t90: number | null = null;
-
-  for (let i = 0; i < validPairs.length; i++) {
-    const { t, v } = validPairs[i];
-    if (t10 === null && v >= lowThreshold) {
-      t10 = t;
-    }
-    if (t90 === null && v >= highThreshold) {
-      t90 = t;
-    }
-  }
-
-  const riseTime = (t10 !== null && t90 !== null && t90 >= t10) ? (t90 - t10) : null;
-
-  // Fall time from high to low
-  let tFall90: number | null = null;
-  let tFall10: number | null = null;
-  for (let i = validPairs.length - 1; i >= 0; i--) {
-    const { t, v } = validPairs[i];
-    if (tFall10 === null && v <= lowThreshold) {
-      tFall10 = t;
-    }
-    if (tFall90 === null && v >= highThreshold) {
-      tFall90 = t;
-    }
-  }
-  const fallTime = (tFall90 !== null && tFall10 !== null && tFall10 >= tFall90) ? (tFall10 - tFall90) : null;
-
-  // Settling Time (within 2% band of final value)
-  const finalVal = validPairs[validPairs.length - 1].v;
-  const tolerance = Math.max(0.02 * pkToPk, 1e-6);
-  let settlingTime: number | null = null;
-
-  for (let i = validPairs.length - 1; i >= 0; i--) {
-    const { v } = validPairs[i];
-    if (Math.abs(v - finalVal) > tolerance) {
-      // Last point outside tolerance band
-      if (i + 1 < validPairs.length) {
-        settlingTime = validPairs[i + 1].t;
-      }
-      break;
-    }
-  }
-
-  // Estimated Frequency via zero-crossings of AC-coupled signal (v - mean)
-  const zeroCrossings: number[] = [];
   for (let i = 0; i < validPairs.length - 1; i++) {
-    const v1 = validPairs[i].v - mean;
-    const v2 = validPairs[i + 1].v - mean;
-    if ((v1 <= 0 && v2 > 0) || (v1 < 0 && v2 >= 0)) {
-      // Linear interpolation of crossing point
-      const dv = v2 - v1;
-      const tCross = dv !== 0
-        ? validPairs[i].t + (validPairs[i + 1].t - validPairs[i].t) * (-v1 / dv)
-        : validPairs[i].t;
-      if (zeroCrossings.length === 0 || tCross - zeroCrossings[zeroCrossings.length - 1] > 1e-12) {
-        zeroCrossings.push(tCross);
-      }
+    const dt = validPairs[i + 1].t - validPairs[i].t;
+    if (dt > 0) {
+      const y0 = validPairs[i].v;
+      const y1 = validPairs[i + 1].v;
+      weightedIntegral += 0.5 * (y0 + y1) * dt;
+      weightedIntegralSq += ((y0 * y0 + y0 * y1 + y1 * y1) / 3) * dt;
+      totalTime += dt;
     }
   }
+
+  const mean = totalTime > 0 ? weightedIntegral / totalTime : validPairs[0].v;
+  const rms = totalTime > 0 ? Math.sqrt(Math.max(0, weightedIntegralSq / totalTime)) : Math.abs(validPairs[0].v);
+
+  // Periodicity / Frequency Detection:
+  // Only evaluate if pkToPk is non-negligible
+  const scale = Math.max(Math.abs(min), Math.abs(max), 1e-12);
+  const isVarying = pkToPk > 1e-9 && pkToPk / scale > 0.005;
 
   let estimatedFrequencyHz: number | null = null;
-  if (zeroCrossings.length >= 2) {
-    const periods: number[] = [];
-    for (let i = 1; i < zeroCrossings.length; i++) {
-      periods.push(zeroCrossings[i] - zeroCrossings[i - 1]);
+  let estimatedPeriod_s: number | null = null;
+  let isPeriodic = false;
+
+  if (isVarying) {
+    // Find positive-slope zero crossings of AC component (v - mean)
+    const zeroCrossings: number[] = [];
+    for (let i = 0; i < validPairs.length - 1; i++) {
+      const v1 = validPairs[i].v - mean;
+      const v2 = validPairs[i + 1].v - mean;
+      if ((v1 <= 0 && v2 > 0) || (v1 < 0 && v2 >= 0)) {
+        const dv = v2 - v1;
+        const frac = dv !== 0 ? -v1 / dv : 0;
+        const tCross = validPairs[i].t + frac * (validPairs[i + 1].t - validPairs[i].t);
+        if (zeroCrossings.length === 0 || tCross - zeroCrossings[zeroCrossings.length - 1] > 1e-12) {
+          zeroCrossings.push(tCross);
+        }
+      }
     }
-    const avgPeriod = periods.reduce((a, b) => a + b, 0) / periods.length;
-    if (avgPeriod > 0) {
-      estimatedFrequencyHz = 1 / avgPeriod;
+
+    if (zeroCrossings.length >= 3) {
+      const periods: number[] = [];
+      for (let i = 1; i < zeroCrossings.length; i++) {
+        periods.push(zeroCrossings[i] - zeroCrossings[i - 1]);
+      }
+      const avgP = periods.reduce((a, b) => a + b, 0) / periods.length;
+      // Check consistency of periods (variance / std dev < 20%)
+      const variance = periods.reduce((acc, p) => acc + Math.pow(p - avgP, 2), 0) / periods.length;
+      const stdDev = Math.sqrt(variance);
+
+      if (avgP > 0 && stdDev / avgP < 0.20) {
+        isPeriodic = true;
+        estimatedPeriod_s = avgP;
+        estimatedFrequencyHz = 1 / avgP;
+      }
     }
   }
 
-  // Overshoot Percentage:
-  // For a step or transient response, overshoot = ((max - finalVal) / |finalVal - initialVal|) * 100%
+  // Step Response Detection:
+  // Step metrics (rise time, fall time, settling time, overshoot) are only physically meaningful
+  // when the signal transitions between an initial plateau and a final settled level.
+  // Must NOT be reported for periodic oscillations (sine waves) or flat DC signals.
+  let riseTime: number | null = null;
+  let fallTime: number | null = null;
+  let settlingTime: number | null = null;
   let overshootPercent: number | null = null;
-  if (validPairs.length >= 3) {
+  let isStepResponse = false;
+
+  if (!isPeriodic && isVarying && validPairs.length >= 5) {
     const initialVal = validPairs[0].v;
     const finalVal = validPairs[validPairs.length - 1].v;
-    const stepSize = Math.abs(finalVal - initialVal);
-    if (stepSize > Math.max(0.01 * pkToPk, 1e-9)) {
-      if (finalVal >= initialVal) {
-        // Step up
-        if (max > finalVal) {
-          overshootPercent = ((max - finalVal) / stepSize) * 100;
+    const stepDelta = finalVal - initialVal;
+    const stepMagnitude = Math.abs(stepDelta);
+
+    // For a step response, the net change should be at least 40% of peak-to-peak range
+    if (stepMagnitude >= 0.40 * pkToPk) {
+      isStepResponse = true;
+
+      // Direction of step
+      const isStepUp = stepDelta > 0;
+      const lowLevel = initialVal + (isStepUp ? 0.1 : -0.1) * stepMagnitude;
+      const highLevel = initialVal + (isStepUp ? 0.9 : -0.9) * stepMagnitude;
+
+      let t10: number | null = null;
+      let t90: number | null = null;
+
+      for (let i = 0; i < validPairs.length; i++) {
+        const { t, v } = validPairs[i];
+        if (isStepUp) {
+          if (t10 === null && v >= lowLevel) t10 = t;
+          if (t90 === null && v >= highLevel) t90 = t;
+        } else {
+          if (t10 === null && v <= lowLevel) t10 = t;
+          if (t90 === null && v <= highLevel) t90 = t;
+        }
+      }
+
+      if (isStepUp && t10 !== null && t90 !== null && t90 >= t10) {
+        riseTime = t90 - t10;
+      } else if (!isStepUp && t10 !== null && t90 !== null && t10 >= t90) {
+        fallTime = t10 - t90;
+      }
+
+      // Settling time: time to enter and remain within 2% band of final value
+      const settleTol = Math.max(0.02 * stepMagnitude, 1e-9);
+      for (let i = validPairs.length - 1; i >= 0; i--) {
+        if (Math.abs(validPairs[i].v - finalVal) > settleTol) {
+          if (i + 1 < validPairs.length) {
+            settlingTime = validPairs[i + 1].t;
+          }
+          break;
+        }
+      }
+
+      // Overshoot percentage
+      if (isStepUp) {
+        if (max > finalVal + 1e-12) {
+          overshootPercent = ((max - finalVal) / stepMagnitude) * 100;
         } else {
           overshootPercent = 0;
         }
       } else {
-        // Step down
-        if (min < finalVal) {
-          overshootPercent = ((finalVal - min) / stepSize) * 100;
+        if (min < finalVal - 1e-12) {
+          overshootPercent = ((finalVal - min) / stepMagnitude) * 100;
         } else {
           overshootPercent = 0;
         }
@@ -473,7 +664,10 @@ export function calculateSignalMetrics(
     fallTime,
     settlingTime,
     estimatedFrequencyHz,
+    estimatedPeriod_s,
     overshootPercent,
+    isStepResponse,
+    isPeriodic,
   };
 }
 
@@ -506,7 +700,7 @@ export function discoverAvailableSignals(
   circuit: CircuitDocument,
   snapshot: MeasurementSnapshot | null,
   eventTimes: readonly number[] = [],
-  smoothed = false
+  smoothed: boolean | Partial<SmoothingConfig> = false
 ): SignalDefinition[] {
   if (!snapshot || snapshot.mode !== "transient") return [];
 
@@ -532,7 +726,7 @@ export function discoverAvailableSignals(
 
     // Component Voltage v(t)
     if (vRaw) {
-      const vDisplay = smoothed ? applyMovingAverageSmoothing(vRaw) : [...vRaw];
+      const vDisplay = applyConfiguredSmoothing(vRaw, smoothed);
       signals.push({
         id: `${comp.id}_v`,
         kind: "voltage",
@@ -553,7 +747,7 @@ export function discoverAvailableSignals(
         vRaw,
         eventTimes
       );
-      const dvDisplay = smoothed ? applyMovingAverageSmoothing(dvdt) : dvdt;
+      const dvDisplay = applyConfiguredSmoothing(dvdt, smoothed);
       signals.push({
         id: `${comp.id}_dvdt`,
         kind: "voltage_deriv1",
@@ -576,7 +770,7 @@ export function discoverAvailableSignals(
         vRaw,
         eventTimes
       );
-      const d2vDisplay = smoothed ? applyMovingAverageSmoothing(d2vdt2) : d2vdt2;
+      const d2vDisplay = applyConfiguredSmoothing(d2vdt2, smoothed);
       signals.push({
         id: `${comp.id}_d2vdt2`,
         kind: "voltage_deriv2",
@@ -596,7 +790,7 @@ export function discoverAvailableSignals(
 
     // Component Current i(t)
     if (iRaw) {
-      const iDisplay = smoothed ? applyMovingAverageSmoothing(iRaw) : [...iRaw];
+      const iDisplay = applyConfiguredSmoothing(iRaw, smoothed);
       signals.push({
         id: `${comp.id}_i`,
         kind: "current",
@@ -617,7 +811,7 @@ export function discoverAvailableSignals(
         iRaw,
         eventTimes
       );
-      const diDisplay = smoothed ? applyMovingAverageSmoothing(didt) : didt;
+      const diDisplay = applyConfiguredSmoothing(didt, smoothed);
       signals.push({
         id: `${comp.id}_didt`,
         kind: "current_deriv1",
@@ -640,7 +834,7 @@ export function discoverAvailableSignals(
         iRaw,
         eventTimes
       );
-      const d2iDisplay = smoothed ? applyMovingAverageSmoothing(d2idt2) : d2idt2;
+      const d2iDisplay = applyConfiguredSmoothing(d2idt2, smoothed);
       signals.push({
         id: `${comp.id}_d2idt2`,
         kind: "current_deriv2",
@@ -665,7 +859,7 @@ export function discoverAvailableSignals(
         totalPowerValues[k] += pRaw[k] ?? 0;
       }
 
-      const pDisplay = smoothed ? applyMovingAverageSmoothing(pRaw) : [...pRaw];
+      const pDisplay = applyConfiguredSmoothing(pRaw, smoothed);
       signals.push({
         id: `${comp.id}_p`,
         kind: "power_instantaneous",
@@ -691,7 +885,7 @@ export function discoverAvailableSignals(
         label: `${comp.designator} Energy Transferred`,
         symbol: `E_{${comp.designator},\\text{trans}}(t)`,
         unit: "J",
-        values: smoothed ? applyMovingAverageSmoothing(eTransferredRaw) : [...eTransferredRaw],
+        values: applyConfiguredSmoothing(eTransferredRaw, smoothed),
         rawValues: [...eTransferredRaw],
         category: "Power & Energy",
       });
@@ -715,7 +909,7 @@ export function discoverAvailableSignals(
         label: `${comp.designator} Stored Energy`,
         symbol: `E_{${comp.designator}}(t)`,
         unit: "J",
-        values: smoothed ? applyMovingAverageSmoothing(ecRaw) : [...ecRaw],
+        values: applyConfiguredSmoothing(ecRaw, smoothed),
         rawValues: [...ecRaw],
         category: "Power & Energy",
       });
@@ -739,7 +933,7 @@ export function discoverAvailableSignals(
         label: `${comp.designator} Stored Energy`,
         symbol: `E_{${comp.designator}}(t)`,
         unit: "J",
-        values: smoothed ? applyMovingAverageSmoothing(elRaw) : [...elRaw],
+        values: applyConfiguredSmoothing(elRaw, smoothed),
         rawValues: [...elRaw],
         category: "Power & Energy",
       });
@@ -754,7 +948,7 @@ export function discoverAvailableSignals(
       const displayName = isGround ? "Ground (0V)" : `Node ${nodeId}`;
 
       const vRaw = meas.values;
-      const vDisplay = smoothed ? applyMovingAverageSmoothing(vRaw) : [...vRaw];
+      const vDisplay = applyConfiguredSmoothing(vRaw, smoothed);
 
       signals.push({
         id: `node_${nodeId}_v`,
@@ -782,7 +976,7 @@ export function discoverAvailableSignals(
     label: "Total Instantaneous Power",
     symbol: "p_{\\text{total}}(t)",
     unit: "W",
-    values: smoothed ? applyMovingAverageSmoothing(totalPowerValues) : [...totalPowerValues],
+    values: applyConfiguredSmoothing(totalPowerValues, smoothed),
     rawValues: [...totalPowerValues],
     category: "System",
   });
@@ -797,7 +991,7 @@ export function discoverAvailableSignals(
       label: "Total Stored Reactive Energy",
       symbol: "E_{\\text{reactive}}(t)",
       unit: "J",
-      values: smoothed ? applyMovingAverageSmoothing(totalStoredEnergyValues) : [...totalStoredEnergyValues],
+      values: applyConfiguredSmoothing(totalStoredEnergyValues, smoothed),
       rawValues: [...totalStoredEnergyValues],
       category: "System",
     });

@@ -12,8 +12,10 @@ import {
 } from "@xyflow/react";
 import { Tooltip } from "../ui/Tooltip";
 import { ComponentCatalogItem, ComponentParameters, ComponentType } from "../../types/workspace";
-import { CircuitComponent, CircuitDocument, EndpointRef, Position } from "../../types/circuit";
+import { CircuitComponent, CircuitDocument, EndpointRef, Position, WireConnection } from "../../types/circuit";
 import {
+  getComponentDimensions,
+  getEndpointPosition,
   projectCircuitToReactFlow,
   snapComponentCenterForTerminals,
   snapToGrid,
@@ -55,6 +57,17 @@ import {
 } from "./ContextMenu";
 import { JunctionNode } from "./JunctionNode";
 import { WireEdge } from "./WireEdge";
+import type { MeasurementSnapshot } from "../../types/measurements";
+import type { useMeasurementAnnotations } from "../../hooks/useMeasurementAnnotations";
+import { resolveUniqueWireCurrent } from "../../utils/wireCurrent";
+import { formatMeasurementAnnotation } from "../../utils/measurementFormat";
+import {
+  MeasurementAnnotation,
+  type MeasurementAnnotationItem,
+} from "./MeasurementAnnotation";
+import { RenameNodeDialog } from "./RenameNodeDialog";
+import type { RemoteCollaborator } from "../../services/collaborationWsService";
+import { RemoteCursorsOverlay } from "./RemoteCursorsOverlay";
 
 const nodeTypes = {
   circuitComponent: ComponentNode,
@@ -154,6 +167,11 @@ interface CircuitCanvasProps {
   smartAssistanceEnabled?: boolean;
   onCreateGroup?: () => void;
   onUngroup?: (groupId?: string) => void;
+  measurementSnapshot?: MeasurementSnapshot | null;
+  annotationState?: ReturnType<typeof useMeasurementAnnotations>;
+  collaborators?: RemoteCollaborator[];
+  onPointerMoveFlow?: (pos: { x: number; y: number } | null) => void;
+  onSelectionChangeFlow?: (selectedIds: string[]) => void;
 }
 
 const CanvasControlsHUD: React.FC<{
@@ -281,6 +299,39 @@ const CanvasControlsHUD: React.FC<{
   );
 };
 
+export function getWireMidpoint(
+  doc: CircuitDocument,
+  wire: WireConnection,
+): Position | null {
+  const p1 = getEndpointPosition(doc, wire.source);
+  const p2 = getEndpointPosition(doc, wire.target);
+  if (!p1 || !p2) return null;
+  const pts = [p1, ...(wire.waypoints ?? []), p2];
+  if (pts.length === 2) {
+    return { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+  }
+  let totalLen = 0;
+  const dists: number[] = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const d = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    dists.push(d);
+    totalLen += d;
+  }
+  let targetDist = totalLen / 2;
+  for (let i = 0; i < dists.length; i++) {
+    if (targetDist <= dists[i] || i === dists.length - 1) {
+      const segLen = dists[i] || 1;
+      const t = Math.max(0, Math.min(1, targetDist / segLen));
+      return {
+        x: pts[i].x + t * (pts[i + 1].x - pts[i].x),
+        y: pts[i].y + t * (pts[i + 1].y - pts[i].y),
+      };
+    }
+    targetDist -= dists[i];
+  }
+  return { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+}
+
 export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>(({
   circuit,
   routingMap,
@@ -333,6 +384,11 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
   smartAssistanceEnabled = true,
   onCreateGroup,
   onUngroup,
+  measurementSnapshot,
+  annotationState,
+  collaborators,
+  onPointerMoveFlow,
+  onSelectionChangeFlow,
 }, ref) => {
   const { screenToFlowPosition, getViewport, fitView, setNodes, setEdges } = useReactFlow();
   const [showGrid, setShowGrid] = useState(true);
@@ -349,6 +405,12 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
   const [dragPreview, setDragPreview] = useState<{ type: ComponentType; position: Position } | null>(null);
   const [placementPointerPos, setPlacementPointerPos] = useState<Position | null>(null);
   const [warningToast, setWarningToast] = useState<string | null>(null);
+  const [renameNodeDialog, setRenameNodeDialog] = useState<{
+    isOpen: boolean;
+    anchor: string;
+    memberTerminals: string[];
+    currentName: string;
+  } | null>(null);
 
   const [livePositions, setLivePositions] = useState<Record<string, Position>>({});
   const pendingPositionsRef = useRef<Map<string, Position>>(new Map());
@@ -570,6 +632,15 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
     return new Set<string>();
   }, [selectedEdgeIds, selectedConnectionId]);
 
+  useEffect(() => {
+    if (!onSelectionChangeFlow) return;
+    const allSelectedIds = [
+      ...Array.from(effectiveNodeSelection),
+      ...Array.from(effectiveEdgeSelection),
+    ];
+    onSelectionChangeFlow(allSelectedIds);
+  }, [effectiveNodeSelection, effectiveEdgeSelection, onSelectionChangeFlow]);
+
   const effectiveSelectionsRef = useRef({
     effectiveNodeSelection,
     effectiveEdgeSelection,
@@ -706,6 +777,7 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
     (e: React.PointerEvent) => {
       const flowPos = getSafeFlowPosition(e.clientX, e.clientY);
       setActiveCursorPos(flowPos);
+      onPointerMoveFlow?.(flowPos);
 
       // Handle active marquee drag
       if (marqueeStateRef.current) {
@@ -811,6 +883,7 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
     setPlacementPointerPos(null);
     setActiveCursorPos(null);
     setActiveSnapTarget(null);
+    onPointerMoveFlow?.(null);
   }, []);
 
   // Deterministic drag-stop reconciliation: clear pending positions when circuit state reflects them
@@ -1671,16 +1744,58 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
 
           onSelectNode(node.id);
           onSelectEdge(null);
-          const items = junctionIds.has(node.id)
-            ? buildJunctionMenuItems({
+          let items: ContextMenuItem[];
+          if (junctionIds.has(node.id)) {
+            const juncId = node.id;
+            const juncPrefs = annotationState?.preferences.junctions[juncId] ?? {};
+            const hasSnapshot = Boolean(measurementSnapshot);
+            const electricalNodeId = measurementSnapshot?.connectivity.junction_nodes[juncId];
+            const connNode = electricalNodeId ? measurementSnapshot?.connectivity.nodes[electricalNodeId] : undefined;
+
+            items = buildJunctionMenuItems({
               onDelete: () => onDeleteJunction(node.id),
-            })
-            : buildComponentMenuItems({
+              measurements: annotationState ? {
+                voltageChecked: Boolean(juncPrefs.voltage),
+                voltageDisabled: !hasSnapshot || !electricalNodeId,
+                nodeNameChecked: Boolean(juncPrefs.nodeName),
+                nodeNameDisabled: !hasSnapshot || !connNode,
+                onToggleVoltage: () => annotationState.toggleJunctionAnnotation(juncId, "voltage"),
+                onToggleNodeName: () => annotationState.toggleJunctionAnnotation(juncId, "nodeName"),
+                onRenameNode: connNode ? () => {
+                  setRenameNodeDialog({
+                    isOpen: true,
+                    anchor: connNode.anchor,
+                    memberTerminals: connNode.terminals.map((t) => `${t.component_id}:${t.terminal_id}`),
+                    currentName: annotationState.nodeNamesById.get(electricalNodeId!) ?? electricalNodeId!,
+                  });
+                } : undefined,
+                onShowAll: () => annotationState.showAllJunctionAnnotations(juncId),
+                onHideAll: () => annotationState.hideAllJunctionAnnotations(juncId),
+              } : undefined,
+            });
+          } else {
+            const compId = node.id;
+            const compPrefs = annotationState?.preferences.components[compId] ?? {};
+            const hasSnapshot = Boolean(measurementSnapshot);
+
+            items = buildComponentMenuItems({
               onEditParameters: () => openParameterEditorFor(node.id),
               onRotateCW: () => onRotateComponent(node.id, 90, true),
               onRotateCCW: () => onRotateComponent(node.id, -90, true),
               onDelete: () => onDeleteComponent(node.id),
+              measurements: annotationState ? {
+                voltageChecked: Boolean(compPrefs.voltage),
+                currentChecked: Boolean(compPrefs.current),
+                powerChecked: Boolean(compPrefs.power),
+                disabled: !hasSnapshot,
+                onToggleVoltage: () => annotationState.toggleComponentAnnotation(compId, "voltage"),
+                onToggleCurrent: () => annotationState.toggleComponentAnnotation(compId, "current"),
+                onTogglePower: () => annotationState.toggleComponentAnnotation(compId, "power"),
+                onShowAll: () => annotationState.showAllComponentAnnotations(compId),
+                onHideAll: () => annotationState.hideAllComponentAnnotations(compId),
+              } : undefined,
             });
+          }
           setContextMenu({ x: e.clientX, y: e.clientY, items });
         }}
         onEdgeContextMenu={(e, edge) => {
@@ -1708,9 +1823,49 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
           onSelectEdge(edge.id);
           onSelectNode(null);
           const flowPos = resolveEdgeInsertionPoint(e, edge.id);
+
+          const wireId = edge.id;
+          const wirePrefs = annotationState?.preferences.wires[wireId] ?? {};
+          const hasSnapshot = Boolean(measurementSnapshot);
+
+          let wireCurrentDisabled = !hasSnapshot;
+          let wireCurrentDisabledReason: string | undefined = !hasSnapshot ? "Simulation results required" : undefined;
+
+          if (hasSnapshot && measurementSnapshot) {
+            const currentRes = resolveUniqueWireCurrent(effectiveCircuit, wireId, measurementSnapshot);
+            if (currentRes.status !== "unique") {
+              wireCurrentDisabled = true;
+              wireCurrentDisabledReason = currentRes.reason;
+            }
+          }
+
+          const wireConn = effectiveCircuit.connections.find((c) => c.id === wireId);
+          let wireNodeId: string | undefined;
+          if (wireConn && measurementSnapshot) {
+            if (wireConn.source.kind === "terminal") {
+              wireNodeId = measurementSnapshot.connectivity.terminal_nodes[wireConn.source.component_id]?.[wireConn.source.terminal_id];
+            } else if (wireConn.source.kind === "junction") {
+              wireNodeId = measurementSnapshot.connectivity.junction_nodes[wireConn.source.junction_id];
+            }
+          }
+
           const items = buildWireMenuItems({
             onInsertJunction: () => onInsertJunctionOnWire(edge.id, flowPos),
             onDelete: () => onDeleteConnection(edge.id),
+            measurements: annotationState ? {
+              currentChecked: Boolean(wirePrefs.current),
+              currentDisabled: wireCurrentDisabled,
+              currentDisabledReason: wireCurrentDisabledReason,
+              voltageChecked: Boolean(wirePrefs.voltage),
+              voltageDisabled: !hasSnapshot || !wireNodeId,
+              nodeNameChecked: Boolean(wirePrefs.nodeName),
+              nodeNameDisabled: !hasSnapshot || !wireNodeId,
+              onToggleCurrent: () => annotationState.toggleWireAnnotation(wireId, "current"),
+              onToggleVoltage: () => annotationState.toggleWireAnnotation(wireId, "voltage"),
+              onToggleNodeName: () => annotationState.toggleWireAnnotation(wireId, "nodeName"),
+              onShowAll: () => annotationState.showAllWireAnnotations(wireId),
+              onHideAll: () => annotationState.hideAllWireAnnotations(wireId),
+            } : undefined,
           });
           setContextMenu({ x: e.clientX, y: e.clientY, items });
         }}
@@ -1907,6 +2062,204 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
           </ViewportPortal>
         )}
 
+        {/* On-Canvas Contextual Measurement Badges */}
+        {collaborators && collaborators.length > 0 && (
+          <ViewportPortal>
+            <RemoteCursorsOverlay collaborators={collaborators} />
+          </ViewportPortal>
+        )}
+
+        {annotationState && annotationState.globalVisible && (
+          <ViewportPortal>
+            {/* Component Measurement Badges */}
+            {effectiveCircuit.components.map((comp) => {
+              const prefs = annotationState.preferences.components[comp.id];
+              if (!prefs || (!prefs.voltage && !prefs.current && !prefs.power)) return null;
+
+              const items: MeasurementAnnotationItem[] = [];
+              if (prefs.voltage) {
+                const v = measurementSnapshot?.componentVoltages[comp.id];
+                items.push({
+                  label: "V",
+                  value: formatMeasurementAnnotation(v, "voltage"),
+                  isUnavailable: !v,
+                });
+              }
+              if (prefs.current) {
+                const i = measurementSnapshot?.branchCurrents[comp.id];
+                items.push({
+                  label: "I",
+                  value: formatMeasurementAnnotation(i, "current"),
+                  isUnavailable: !i,
+                });
+              }
+              if (prefs.power) {
+                const p = measurementSnapshot?.componentPowers[comp.id];
+                items.push({
+                  label: "P",
+                  value: formatMeasurementAnnotation(p, "power"),
+                  isUnavailable: !p,
+                });
+              }
+
+              if (items.length === 0) return null;
+
+              const rot = comp.visual?.rotation ?? 0;
+              const { width } = getComponentDimensions(comp.type, rot);
+              const pos = comp.visual?.position ?? { x: 0, y: 0 };
+              const badgePos = {
+                x: pos.x + width / 2,
+                y: pos.y - 18,
+              };
+
+              return (
+                <MeasurementAnnotation
+                  key={`annotation-comp-${comp.id}`}
+                  id={comp.id}
+                  targetType="component"
+                  position={badgePos}
+                  items={items}
+                  isStale={!annotationState.isCurrent}
+                  onDismiss={() => annotationState.hideAllComponentAnnotations(comp.id)}
+                />
+              );
+            })}
+
+            {/* Wire Measurement Badges */}
+            {effectiveCircuit.connections.map((conn) => {
+              const prefs = annotationState.preferences.wires[conn.id];
+              if (!prefs || (!prefs.current && !prefs.voltage && !prefs.nodeName)) return null;
+
+              const items: MeasurementAnnotationItem[] = [];
+              if (prefs.current) {
+                if (measurementSnapshot) {
+                  const res = resolveUniqueWireCurrent(effectiveCircuit, conn.id, measurementSnapshot);
+                  if (res.status === "unique") {
+                    items.push({
+                      label: "I",
+                      value: formatMeasurementAnnotation(res.value, "current"),
+                    });
+                  } else if (res.status === "ambiguous") {
+                    items.push({
+                      label: "I",
+                      value: "Ambiguous",
+                      isUnavailable: true,
+                      tooltip: res.reason,
+                    });
+                  } else {
+                    items.push({
+                      label: "I",
+                      value: "—",
+                      isUnavailable: true,
+                      tooltip: res.reason,
+                    });
+                  }
+                } else {
+                  items.push({
+                    label: "I",
+                    value: "—",
+                    isUnavailable: true,
+                  });
+                }
+              }
+
+              let wireNodeId: string | undefined;
+              if (measurementSnapshot) {
+                if (conn.source.kind === "terminal") {
+                  wireNodeId = measurementSnapshot.connectivity.terminal_nodes[conn.source.component_id]?.[conn.source.terminal_id];
+                } else if (conn.source.kind === "junction") {
+                  wireNodeId = measurementSnapshot.connectivity.junction_nodes[conn.source.junction_id];
+                }
+              }
+
+              if (prefs.voltage) {
+                const v = wireNodeId ? measurementSnapshot?.nodeVoltages[wireNodeId] : undefined;
+                items.push({
+                  label: "V",
+                  value: formatMeasurementAnnotation(v, "voltage"),
+                  isUnavailable: !v,
+                });
+              }
+
+              if (prefs.nodeName) {
+                const name = wireNodeId
+                  ? annotationState.nodeNamesById.get(wireNodeId) ?? wireNodeId
+                  : "—";
+                items.push({
+                  label: "Node",
+                  value: name,
+                  isUnavailable: !wireNodeId,
+                });
+              }
+
+              if (items.length === 0) return null;
+
+              const badgePos = getWireMidpoint(effectiveCircuit, conn);
+              if (!badgePos) return null;
+
+              return (
+                <MeasurementAnnotation
+                  key={`annotation-wire-${conn.id}`}
+                  id={conn.id}
+                  targetType="wire"
+                  position={badgePos}
+                  items={items}
+                  isStale={!annotationState.isCurrent}
+                  onDismiss={() => annotationState.hideAllWireAnnotations(conn.id)}
+                />
+              );
+            })}
+
+            {/* Junction Measurement Badges */}
+            {effectiveCircuit.junctions.map((junc) => {
+              const prefs = annotationState.preferences.junctions[junc.id];
+              if (!prefs || (!prefs.voltage && !prefs.nodeName)) return null;
+
+              const items: MeasurementAnnotationItem[] = [];
+              const electricalNodeId = measurementSnapshot?.connectivity.junction_nodes[junc.id];
+
+              if (prefs.voltage) {
+                const v = electricalNodeId ? measurementSnapshot?.nodeVoltages[electricalNodeId] : undefined;
+                items.push({
+                  label: "V",
+                  value: formatMeasurementAnnotation(v, "voltage"),
+                  isUnavailable: !v,
+                });
+              }
+
+              if (prefs.nodeName) {
+                const name = electricalNodeId
+                  ? annotationState.nodeNamesById.get(electricalNodeId) ?? electricalNodeId
+                  : "—";
+                items.push({
+                  label: "Node",
+                  value: name,
+                  isUnavailable: !electricalNodeId,
+                });
+              }
+
+              if (items.length === 0) return null;
+
+              const badgePos = {
+                x: (junc.position?.x ?? 0) + 24,
+                y: (junc.position?.y ?? 0) - 14,
+              };
+
+              return (
+                <MeasurementAnnotation
+                  key={`annotation-junc-${junc.id}`}
+                  id={junc.id}
+                  targetType="junction"
+                  position={badgePos}
+                  items={items}
+                  isStale={!annotationState.isCurrent}
+                  onDismiss={() => annotationState.hideAllJunctionAnnotations(junc.id)}
+                />
+              );
+            })}
+          </ViewportPortal>
+        )}
+
         <CanvasControlsHUD
           showGrid={showGrid}
           onToggleGrid={() => setShowGrid((v) => !v)}
@@ -2032,41 +2385,7 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
         {/* Floating Contextual Component Properties Panel: in Figma layout, properties are integrated into the Contextual Inspector */}
         {/* Component properties are rendered in the right-side ContextualInspector */}
 
-        {/* Floating Bottom-Right AI Assistant Shortcut */}
-        <div className="absolute bottom-4 right-4 z-20">
-          <Tooltip
-            content="Ask AI Assistant"
-            shortcut="Ctrl+K"
-            subtitle="Available in upcoming AI integration tasks"
-            position="top-left"
-          >
-            <button
-              type="button"
-              disabled
-              className="flex items-center gap-2 h-9 px-3 rounded-[var(--radius-card)] border text-[12px] font-medium cb-interactive"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                boxShadow: "var(--shadow-panel)",
-              }}
-            >
-              <svg
-                className="w-3.5 h-3.5 shrink-0"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.9"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M12 2a10 10 0 1 0 10 10H12V2z" />
-                <path d="M12 12 2.1 12a10.1 10.1 0 0 0 9.9 10" />
-                <path d="M12 12V2.1a10.1 10.1 0 0 1 10 9.9" />
-              </svg>
-              <span className="hidden sm:inline">Ask AI Assistant</span>
-              <span className="sm:hidden">AI</span>
-            </button>
-          </Tooltip>
-        </div>
+
       </ReactFlow>
       {contextMenu && (
         <ContextMenu
@@ -2117,6 +2436,23 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
           </svg>
           <span>{warningToast}</span>
         </div>
+      )}
+      {renameNodeDialog && (
+        <RenameNodeDialog
+          isOpen={renameNodeDialog.isOpen}
+          nodeId={renameNodeDialog.anchor}
+          anchor={renameNodeDialog.anchor}
+          currentName={renameNodeDialog.currentName}
+          onSave={(newName) => {
+            annotationState?.renameNode(
+              renameNodeDialog.anchor,
+              renameNodeDialog.memberTerminals,
+              newName,
+            );
+            setRenameNodeDialog(null);
+          }}
+          onClose={() => setRenameNodeDialog(null)}
+        />
       )}
     </main>
   );

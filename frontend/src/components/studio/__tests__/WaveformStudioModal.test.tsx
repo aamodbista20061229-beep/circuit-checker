@@ -59,6 +59,8 @@ describe("WaveformStudioModal Integration", () => {
     cancelSimulation: () => {},
     clearError: () => {},
     resetSimulation: () => {},
+    applySharedSimulationResult: () => false,
+    applySharedSimulationFailure: () => false,
   };
 
   it("renders Waveform Studio when open with signal browser, subplots, and measurements", () => {
@@ -77,12 +79,16 @@ describe("WaveformStudioModal Integration", () => {
     expect(screen.getByTestId("multi-plot-canvas")).toBeDefined();
     expect(screen.getByTestId("measurements-table")).toBeDefined();
 
-    // Verify discovered component signals in browser
+    // Verify common signals are visible by default
     expect(screen.getByTestId(`signal-item-${r1.id}_v`)).toBeDefined();
     expect(screen.getByTestId(`signal-item-${r1.id}_i`)).toBeDefined();
+    expect(screen.getByTestId(`signal-item-${r1.id}_p`)).toBeDefined();
+
+    // Expand advanced signals to verify derivatives are accessible
+    const toggleAdvanced = screen.getByTestId("toggle-advanced-signals");
+    fireEvent.click(toggleAdvanced);
     expect(screen.getByTestId(`signal-item-${r1.id}_dvdt`)).toBeDefined();
     expect(screen.getByTestId(`signal-item-${r1.id}_didt`)).toBeDefined();
-    expect(screen.getByTestId(`signal-item-${r1.id}_p`)).toBeDefined();
   });
 
   it("allows searching for signals in the explorer", () => {
@@ -116,10 +122,10 @@ describe("WaveformStudioModal Integration", () => {
     fireEvent.click(addPlotBtn);
 
     // Initial plots were 2, now 3
-    expect(screen.getByText("Plot 3")).toBeDefined();
+    expect(screen.getAllByText("Plot 3").length).toBeGreaterThanOrEqual(1);
   });
 
-  it("toggles moving average smoothing", () => {
+  it("configures smoothing via the display smoothing popover", () => {
     render(
       <WaveformStudioModal
         isOpen={true}
@@ -129,14 +135,90 @@ describe("WaveformStudioModal Integration", () => {
       />
     );
 
-    const smoothBtn = screen.getByTitle(/Toggle Moving Average Smoothing/i);
+    const smoothBtn = screen.getByTestId("waveform-studio-smoothing-btn");
     expect(smoothBtn.textContent).toContain("Smooth: OFF");
 
+    // Open popover
     fireEvent.click(smoothBtn);
+    expect(screen.getByTestId("smoothing-popover")).toBeDefined();
+
+    // Toggle smoothing checkbox
+    const toggleInput = screen.getByTestId("smoothing-enable-toggle");
+    fireEvent.click(toggleInput);
+
     expect(smoothBtn.textContent).toContain("Smooth: ON");
+
+    // Close popover
+    const doneBtn = screen.getByText("Done");
+    fireEvent.click(doneBtn);
+    expect(screen.queryByTestId("smoothing-popover")).toBeNull();
   });
 
-  it("supports ESC hold-to-close logo with timer cancellation on release", () => {
+  it("supports window minimize and close actions, preserving session state", () => {
+    let minimizedToggled = false;
+    let closed = false;
+
+    const { rerender } = render(
+      <WaveformStudioModal
+        isOpen={true}
+        onClose={() => {
+          closed = true;
+        }}
+        isMinimized={false}
+        onToggleMinimize={() => {
+          minimizedToggled = true;
+        }}
+        simulation={mockSimulation}
+        circuit={circuit}
+      />
+    );
+
+    expect(screen.getByTestId("waveform-studio-modal")).toBeDefined();
+
+    // Minimize button
+    const minBtn = screen.getByTestId("waveform-studio-minimize-btn");
+    fireEvent.click(minBtn);
+    expect(minimizedToggled).toBe(true);
+
+    // When minimized, floating dock pill is rendered
+    rerender(
+      <WaveformStudioModal
+        isOpen={true}
+        onClose={() => {
+          closed = true;
+        }}
+        isMinimized={true}
+        onToggleMinimize={() => {
+          minimizedToggled = true;
+        }}
+        simulation={mockSimulation}
+        circuit={circuit}
+      />
+    );
+
+    expect(screen.queryByTestId("waveform-studio-modal")).toBeNull();
+    const pill = screen.getByTestId("waveform-studio-minimized-pill");
+    expect(pill).toBeDefined();
+
+    // Close button in open modal
+    rerender(
+      <WaveformStudioModal
+        isOpen={true}
+        onClose={() => {
+          closed = true;
+        }}
+        isMinimized={false}
+        simulation={mockSimulation}
+        circuit={circuit}
+      />
+    );
+
+    const closeBtn = screen.getByTestId("waveform-studio-close-btn");
+    fireEvent.click(closeBtn);
+    expect(closed).toBe(true);
+  });
+
+  it("closes cleanly on Escape key press", () => {
     let closed = false;
     render(
       <WaveformStudioModal
@@ -149,16 +231,8 @@ describe("WaveformStudioModal Integration", () => {
       />
     );
 
-    expect(screen.getByTestId("waveform-studio-modal")).toBeDefined();
-
-    // Verify ESC hold-to-close button exists
-    const escBtn = screen.getByTestId("esc-hold-close-btn");
-    expect(escBtn).toBeDefined();
-
-    // Pointer down starts timer, pointer up cancels it before 3 seconds
-    fireEvent.pointerDown(escBtn);
-    fireEvent.pointerUp(escBtn);
-    expect(closed).toBe(false);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(closed).toBe(true);
   });
 });
 

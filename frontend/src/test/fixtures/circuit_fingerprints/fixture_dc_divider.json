@@ -1,0 +1,249 @@
+{
+  "description": "DC Voltage Divider Circuit with unnormalized layout and endpoints",
+  "input_circuit": {
+    "schema_version": "1.0",
+    "circuit_id": "dc-divider-test",
+    "metadata": {
+      "name": "DC Divider Test",
+      "description": "Visual layout divider"
+    },
+    "analysis": {
+      "mode": "dc",
+      "ac_frequency_hz": null,
+      "t_stop_s": null,
+      "t_step_s": null
+    },
+    "components": [
+      {
+        "id": "gnd",
+        "type": "ground",
+        "designator": "GND1",
+        "terminals": [
+          {
+            "id": "gnd_1",
+            "name": "GND",
+            "order": 0
+          }
+        ],
+        "parameters": {},
+        "visual": {
+          "position": { "x": 100.0, "y": 200.0 },
+          "rotation": 0.0,
+          "label_visible": true
+        }
+      },
+      {
+        "id": "r1",
+        "type": "resistor",
+        "designator": "R1",
+        "terminals": [
+          {
+            "id": "r1_1",
+            "name": "1",
+            "order": 0
+          },
+          {
+            "id": "r1_2",
+            "name": "2",
+            "order": 1
+          }
+        ],
+        "parameters": {
+          "resistance": 1000.0
+        },
+        "visual": {
+          "position": { "x": 100.0, "y": 50.0 },
+          "rotation": 90.0,
+          "label_visible": true
+        }
+      },
+      {
+        "id": "r2",
+        "type": "resistor",
+        "designator": "R2",
+        "terminals": [
+          {
+            "id": "r2_1",
+            "name": "1",
+            "order": 0
+          },
+          {
+            "id": "r2_2",
+            "name": "2",
+            "order": 1
+          }
+        ],
+        "parameters": {
+          "resistance": 2000.0
+        },
+        "visual": {
+          "position": { "x": 100.0, "y": 120.0 },
+          "rotation": 90.0,
+          "label_visible": true
+        }
+      },
+      {
+        "id": "v1",
+        "type": "dc_voltage_source",
+        "designator": "V1",
+        "terminals": [
+          {
+            "id": "v1_p",
+            "name": "+",
+            "order": 0
+          },
+          {
+            "id": "v1_n",
+            "name": "-",
+            "order": 1
+          }
+        ],
+        "parameters": {
+          "voltage": 12.0
+        },
+        "visual": {
+          "position": { "x": 50.0, "y": 100.0 },
+          "rotation": 0.0,
+          "label_visible": true
+        }
+      }
+    ],
+    "connections": [
+      {
+        "id": "c1",
+        "source": {
+          "kind": "terminal",
+          "component_id": "v1",
+          "terminal_id": "v1_p"
+        },
+        "target": {
+          "kind": "terminal",
+          "component_id": "r1",
+          "terminal_id": "r1_1"
+        },
+        "waypoints": [
+          { "x": 50.0, "y": 50.0 }
+        ]
+      },
+      {
+        "id": "c2",
+        "source": {
+          "kind": "terminal",
+          "component_id": "r1",
+          "terminal_id": "r1_2"
+        },
+        "target": {
+          "kind": "terminal",
+          "component_id": "r2",
+          "terminal_id": "r2_1"
+        },
+        "waypoints": []
+      },
+      {
+        "id": "c3",
+        "source": {
+          "kind": "terminal",
+          "component_id": "r2",
+          "terminal_id": "r2_2"
+        },
+        "target": {
+          "kind": "terminal",
+          "component_id": "gnd",
+          "terminal_id": "gnd_1"
+        },
+        "waypoints": []
+      },
+      {
+        "id": "c4",
+        "source": {
+          "kind": "terminal",
+          "component_id": "v1",
+          "terminal_id": "v1_n"
+        },
+        "target": {
+          "kind": "terminal",
+          "component_id": "gnd",
+          "terminal_id": "gnd_1"
+        },
+        "waypoints": [
+          { "x": 50.0, "y": 200.0 }
+        ]
+      }
+    ],
+    "junctions": []
+  },
+  "expected_normalized_payload": {
+    "analysis": {
+      "ac_frequency_hz": null,
+      "mode": "dc",
+      "t_step_s": null,
+      "t_stop_s": null
+    },
+    "circuit_id": "dc-divider-test",
+    "components": [
+      {
+        "id": "gnd",
+        "parameters": {},
+        "terminals": [
+          { "id": "gnd_1", "order": 0 }
+        ],
+        "type": "ground"
+      },
+      {
+        "id": "r1",
+        "parameters": {
+          "resistance": 1000
+        },
+        "terminals": [
+          { "id": "r1_1", "order": 0 },
+          { "id": "r1_2", "order": 1 }
+        ],
+        "type": "resistor"
+      },
+      {
+        "id": "r2",
+        "parameters": {
+          "resistance": 2000
+        },
+        "terminals": [
+          { "id": "r2_1", "order": 0 },
+          { "id": "r2_2", "order": 1 }
+        ],
+        "type": "resistor"
+      },
+      {
+        "id": "v1",
+        "parameters": {
+          "voltage": 12
+        },
+        "terminals": [
+          { "id": "v1_p", "order": 0 },
+          { "id": "v1_n", "order": 1 }
+        ],
+        "type": "dc_voltage_source"
+      }
+    ],
+    "connections": [
+      [
+        "terminal|gnd|gnd_1",
+        "terminal|r2|r2_2"
+      ],
+      [
+        "terminal|gnd|gnd_1",
+        "terminal|v1|v1_n"
+      ],
+      [
+        "terminal|r1|r1_1",
+        "terminal|v1|v1_p"
+      ],
+      [
+        "terminal|r1|r1_2",
+        "terminal|r2|r2_1"
+      ]
+    ],
+    "junctions": [],
+    "schema_version": "1.0"
+  },
+  "expected_canonical_json": "{\"analysis\":{\"ac_frequency_hz\":null,\"mode\":\"dc\",\"t_step_s\":null,\"t_stop_s\":null},\"circuit_id\":\"dc-divider-test\",\"components\":[{\"id\":\"gnd\",\"parameters\":{},\"terminals\":[{\"id\":\"gnd_1\",\"order\":0}],\"type\":\"ground\"},{\"id\":\"r1\",\"parameters\":{\"resistance\":1000},\"terminals\":[{\"id\":\"r1_1\",\"order\":0},{\"id\":\"r1_2\",\"order\":1}],\"type\":\"resistor\"},{\"id\":\"r2\",\"parameters\":{\"resistance\":2000},\"terminals\":[{\"id\":\"r2_1\",\"order\":0},{\"id\":\"r2_2\",\"order\":1}],\"type\":\"resistor\"},{\"id\":\"v1\",\"parameters\":{\"voltage\":12},\"terminals\":[{\"id\":\"v1_p\",\"order\":0},{\"id\":\"v1_n\",\"order\":1}],\"type\":\"dc_voltage_source\"}],\"connections\":[[\"terminal|gnd|gnd_1\",\"terminal|r2|r2_2\"],[\"terminal|gnd|gnd_1\",\"terminal|v1|v1_n\"],[\"terminal|r1|r1_1\",\"terminal|v1|v1_p\"],[\"terminal|r1|r1_2\",\"terminal|r2|r2_1\"]],\"junctions\":[],\"schema_version\":\"1.0\"}",
+  "expected_sha256": "0fd9f80678f372042cd5462ed1c17ea321300e3c47922f3745d04c13b582ad8c"
+}

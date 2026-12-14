@@ -199,4 +199,36 @@ Add right-click controls and on-canvas annotations for automatic electrical meas
 - **localStorage limits/private mode**: guarded fallback to in-memory state.
 
 ## 11. Verification Results
-_Pending implementation after 14A._
+Completed full implementation and automated verification on 2026-12-13.
+
+### Automated Test Suites
+1. **Frontend Unit & Integration Tests**:
+   - Command: `docker exec circuit-checker-frontend-1 npm test -- --run`
+   - Outcome: **53 test files passed, 504 tests passed, 0 failures**.
+   - Key new & updated test suites:
+     - `src/annotations/__tests__/AnnotationPreferenceStore.test.ts` (5 passed): Isolation by circuit ID, schema validation, persistence round-trip, safe fallback to in-memory store.
+     - `src/utils/__tests__/wireCurrent.test.ts` (8 passed): Bridge cut detection, single terminal, multiple terminals, parallel loops (ambiguous/unavailable), dead-end wire (0 A), ground path isolation, and reference direction sign preservation.
+     - `src/utils/__tests__/measurementFormat.test.ts` (6 passed): DC formatting, AC polar ($|V| \angle \theta^\circ$) and complex power ($P\text{ W} + jQ\text{ var}$), transient final time point and timestamp.
+     - `src/hooks/__tests__/useMeasurementAnnotations.test.ts` (5 passed): Preference toggling, staleness tracking on circuit edit vs simulation, anchor + membership deterministic node naming, split/merge orphaning.
+     - `src/components/canvas/__tests__/RenameNodeDialog.test.tsx` (4 passed): Focus, Escape/Enter keys, validation, accessible modal dialog.
+     - `src/components/canvas/__tests__/MeasurementAnnotation.test.tsx` (4 passed): Engineering typography, stale state badge, dismiss handler, tooltip details.
+     - `src/components/canvas/__tests__/ContextMenu.test.tsx` (14 passed): `role="menuitemcheckbox"`, `aria-checked`, checkmark indicators, component/wire/junction menu builders.
+
+2. **Frontend Static Typing**:
+   - Command: `docker exec circuit-checker-frontend-1 npm run typecheck` (`tsc --noEmit`)
+   - Outcome: **Passed (0 errors)**.
+
+3. **Frontend Production Build**:
+   - Command: `docker exec circuit-checker-frontend-1 npm run build` (`vite build`)
+   - Outcome: **Passed (0 errors, 105 modules transformed)**.
+
+4. **Backend Regression Tests**:
+   - Command: `docker exec circuit-checker-backend-1 pytest -q`
+   - Outcome: **108 passed, 1 warning (Starlette deprecation) in 1.42s**.
+
+### Electrical & Operational Invariants Verified
+- **Deterministic Bridge Cut Analysis**: Wire current evaluated via strict graph-theoretic bridge analysis; ambiguous parallel loops correctly flag as unavailable/ambiguous without guessing.
+- **Node Naming Integrity**: Node names keyed by anchor + sorted terminal membership identity (`memberTerminals`) in localStorage; net rewires orphan names rather than silently transferring them.
+- **Circuit Document Decoupling**: Annotation preferences remain outside `CircuitDocument`, preserving simulation cache fingerprints and undo/redo history.
+- **Stale State Indication**: Stale simulation snapshots display an amber `[Stale Result]` badge and muted styling, preventing misleading obsolete values.
+- **Global Visibility**: Global toggle (`Shift+M` and TopToolbar gauge button) hides/restores annotations without erasing per-object selections.

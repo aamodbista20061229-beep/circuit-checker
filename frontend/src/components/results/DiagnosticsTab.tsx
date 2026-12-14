@@ -7,12 +7,14 @@ export interface DiagnosticsTabProps {
   diagnostics?: ValidationDiagnosticItem[];
   error?: SimulationApiError | null;
   verification?: Record<string, unknown> | null;
+  onSelectComponent?: (id: string) => void;
 }
 
 export const DiagnosticsTab: React.FC<DiagnosticsTabProps> = ({
   diagnostics = [],
   error,
   verification,
+  onSelectComponent,
 }) => {
   // Parse verification payload if available
   const verData = verification as
@@ -120,15 +122,31 @@ export const DiagnosticsTab: React.FC<DiagnosticsTabProps> = ({
                   <div className="font-medium text-[var(--text-primary)]">
                     {diag.message}
                   </div>
-                  {(diag.component_ids.length > 0 || diag.node_ids.length > 0) && (
-                    <div className="text-[10px] text-[var(--text-muted)] font-mono mt-0.5">
-                      {diag.component_ids.length > 0 &&
-                        `Components: ${diag.component_ids.join(", ")}`}
-                      {diag.component_ids.length > 0 &&
-                        diag.node_ids.length > 0 &&
-                        " • "}
-                      {diag.node_ids.length > 0 &&
-                        `Nodes: ${diag.node_ids.join(", ")}`}
+                  {((diag.component_ids?.length ?? 0) > 0 || (diag.node_ids?.length ?? 0) > 0) && (
+                    <div className="text-[10px] text-[var(--text-muted)] font-mono mt-1 flex flex-wrap items-center gap-1.5">
+                      {(diag.component_ids || []).map((cid) => (
+                        <button
+                          key={cid}
+                          type="button"
+                          onClick={() => onSelectComponent?.(cid)}
+                          aria-label={`Focus component ${cid}`}
+                          className="px-1.5 py-0.5 rounded bg-[var(--bg-inset)] hover:bg-[var(--accent-muted)]/40 text-[var(--text-secondary)] hover:text-[var(--accent-primary)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 transition-colors flex items-center gap-1 cursor-pointer font-medium"
+                          title={`Click to select component '${cid}' in schematic`}
+                        >
+                          <svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                            <circle cx="12" cy="12" r="10" />
+                            <polyline points="12 8 8 12 12 16" />
+                            <line x1="16" y1="12" x2="8" y2="12" />
+                          </svg>
+                          <span>{cid}</span>
+                        </button>
+                      ))}
+                      {(diag.node_ids?.length ?? 0) > 0 && (
+                        <span className="text-[10px] text-[var(--text-muted)]">
+                          {(diag.component_ids?.length ?? 0) > 0 && "• "}
+                          Nodes: {diag.node_ids?.join(", ")}
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>

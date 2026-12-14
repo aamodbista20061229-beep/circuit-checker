@@ -8,6 +8,9 @@ export interface ContextMenuItem {
   shortcut?: string;
   disabled?: boolean;
   danger?: boolean;
+  checked?: boolean;
+  separator?: boolean;
+  tooltip?: string;
   onSelect: () => void;
 }
 
@@ -24,12 +27,23 @@ export interface ComponentMenuActions {
   onRotateCW: () => void;
   onRotateCCW: () => void;
   onDelete: () => void;
+  measurements?: {
+    voltageChecked?: boolean;
+    currentChecked?: boolean;
+    powerChecked?: boolean;
+    disabled?: boolean;
+    onToggleVoltage?: () => void;
+    onToggleCurrent?: () => void;
+    onTogglePower?: () => void;
+    onShowAll?: () => void;
+    onHideAll?: () => void;
+  };
 }
 
 export function buildComponentMenuItems(
   actions: ComponentMenuActions,
 ): ContextMenuItem[] {
-  return [
+  const items: ContextMenuItem[] = [
     {
       id: "component-edit-parameters",
       label: "Edit Parameter",
@@ -56,12 +70,69 @@ export function buildComponentMenuItems(
       onSelect: actions.onDelete,
     },
   ];
+
+  if (actions.measurements) {
+    const m = actions.measurements;
+    items.push(
+      {
+        id: "comp-meas-voltage",
+        label: "Voltage Across Component",
+        checked: m.voltageChecked,
+        disabled: m.disabled,
+        separator: true,
+        onSelect: m.onToggleVoltage ?? (() => {}),
+      },
+      {
+        id: "comp-meas-current",
+        label: "Component Current",
+        checked: m.currentChecked,
+        disabled: m.disabled,
+        onSelect: m.onToggleCurrent ?? (() => {}),
+      },
+      {
+        id: "comp-meas-power",
+        label: "Component Power",
+        checked: m.powerChecked,
+        disabled: m.disabled,
+        onSelect: m.onTogglePower ?? (() => {}),
+      },
+      {
+        id: "comp-meas-show-all",
+        label: "Show All Measurements",
+        disabled: m.disabled,
+        onSelect: m.onShowAll ?? (() => {}),
+      },
+      {
+        id: "comp-meas-hide-all",
+        label: "Hide All Measurements",
+        disabled: m.disabled,
+        onSelect: m.onHideAll ?? (() => {}),
+      },
+    );
+  }
+
+  return items;
 }
 
-export function buildJunctionMenuItems(actions: {
+export interface JunctionMenuActions {
   onDelete: () => void;
-}): ContextMenuItem[] {
-  return [
+  measurements?: {
+    voltageChecked?: boolean;
+    voltageDisabled?: boolean;
+    nodeNameChecked?: boolean;
+    nodeNameDisabled?: boolean;
+    onToggleVoltage?: () => void;
+    onToggleNodeName?: () => void;
+    onRenameNode?: () => void;
+    onShowAll?: () => void;
+    onHideAll?: () => void;
+  };
+}
+
+export function buildJunctionMenuItems(
+  actions: JunctionMenuActions,
+): ContextMenuItem[] {
+  const items: ContextMenuItem[] = [
     {
       id: "junction-delete",
       label: "Delete Junction",
@@ -70,13 +141,69 @@ export function buildJunctionMenuItems(actions: {
       onSelect: actions.onDelete,
     },
   ];
+
+  if (actions.measurements) {
+    const m = actions.measurements;
+    items.push(
+      {
+        id: "junc-meas-voltage",
+        label: "Node Voltage",
+        checked: m.voltageChecked,
+        disabled: m.voltageDisabled,
+        separator: true,
+        onSelect: m.onToggleVoltage ?? (() => {}),
+      },
+      {
+        id: "junc-meas-nodename",
+        label: "Node Name",
+        checked: m.nodeNameChecked,
+        disabled: m.nodeNameDisabled,
+        onSelect: m.onToggleNodeName ?? (() => {}),
+      },
+      {
+        id: "junc-meas-rename",
+        label: "Rename Node...",
+        onSelect: m.onRenameNode ?? (() => {}),
+      },
+      {
+        id: "junc-meas-show-all",
+        label: "Show All Measurements",
+        onSelect: m.onShowAll ?? (() => {}),
+      },
+      {
+        id: "junc-meas-hide-all",
+        label: "Hide All Measurements",
+        onSelect: m.onHideAll ?? (() => {}),
+      },
+    );
+  }
+
+  return items;
 }
 
-export function buildWireMenuItems(actions: {
+export interface WireMenuActions {
   onInsertJunction: () => void;
   onDelete: () => void;
-}): ContextMenuItem[] {
-  return [
+  measurements?: {
+    currentChecked?: boolean;
+    currentDisabled?: boolean;
+    currentDisabledReason?: string;
+    voltageChecked?: boolean;
+    voltageDisabled?: boolean;
+    nodeNameChecked?: boolean;
+    nodeNameDisabled?: boolean;
+    onToggleCurrent?: () => void;
+    onToggleVoltage?: () => void;
+    onToggleNodeName?: () => void;
+    onShowAll?: () => void;
+    onHideAll?: () => void;
+  };
+}
+
+export function buildWireMenuItems(
+  actions: WireMenuActions,
+): ContextMenuItem[] {
+  const items: ContextMenuItem[] = [
     {
       id: "wire-insert-junction",
       label: "Insert Junction",
@@ -90,6 +217,47 @@ export function buildWireMenuItems(actions: {
       onSelect: actions.onDelete,
     },
   ];
+
+  if (actions.measurements) {
+    const m = actions.measurements;
+    items.push(
+      {
+        id: "wire-meas-current",
+        label: "Wire Current",
+        checked: m.currentChecked,
+        disabled: m.currentDisabled,
+        tooltip: m.currentDisabledReason,
+        separator: true,
+        onSelect: m.onToggleCurrent ?? (() => {}),
+      },
+      {
+        id: "wire-meas-voltage",
+        label: "Node Voltage",
+        checked: m.voltageChecked,
+        disabled: m.voltageDisabled,
+        onSelect: m.onToggleVoltage ?? (() => {}),
+      },
+      {
+        id: "wire-meas-nodename",
+        label: "Node Name",
+        checked: m.nodeNameChecked,
+        disabled: m.nodeNameDisabled,
+        onSelect: m.onToggleNodeName ?? (() => {}),
+      },
+      {
+        id: "wire-meas-show-all",
+        label: "Show All Measurements",
+        onSelect: m.onShowAll ?? (() => {}),
+      },
+      {
+        id: "wire-meas-hide-all",
+        label: "Hide All Measurements",
+        onSelect: m.onHideAll ?? (() => {}),
+      },
+    );
+  }
+
+  return items;
 }
 
 export function buildMultiSelectionMenuItems(actions: {
@@ -341,34 +509,53 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       }}
     >
       {items.map((item, index) => (
-        <button
-          key={item.id}
-          ref={(node) => {
-            itemRefs.current[index] = node;
-          }}
-          type="button"
-          role="menuitem"
-          tabIndex={-1}
-          disabled={item.disabled}
-          aria-disabled={item.disabled || undefined}
-          onClick={() => {
-            if (item.disabled) return;
-            restoreFocusRef.current = false;
-            item.onSelect();
-            onClose();
-          }}
-          className={`group w-full px-3 py-1.5 flex items-center justify-between gap-6 text-left text-[12px] transition-colors disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[var(--hover-bg)] focus-visible:bg-[var(--hover-bg)] focus-visible:outline-none hover:text-[var(--hover-text)] focus-visible:text-[var(--hover-text)] ${item.danger
-            ? "text-[var(--status-danger)]"
-            : "text-[var(--text-primary)]"
-            }`}
-        >
-          <span>{item.label}</span>
-          {item.shortcut && (
-            <span className="text-[10.5px] font-mono text-[var(--text-muted)] group-hover:text-[var(--hover-muted-text)] group-focus-visible:text-[var(--hover-muted-text)]">
-              {item.shortcut}
-            </span>
+        <React.Fragment key={item.id}>
+          {item.separator && (
+            <div
+              className="my-1 border-t border-[var(--border-subtle)]"
+              role="separator"
+            />
           )}
-        </button>
+          <button
+            ref={(node) => {
+              itemRefs.current[index] = node;
+            }}
+            type="button"
+            role={item.checked !== undefined ? "menuitemcheckbox" : "menuitem"}
+            aria-checked={item.checked !== undefined ? item.checked : undefined}
+            tabIndex={-1}
+            disabled={item.disabled}
+            aria-disabled={item.disabled || undefined}
+            title={item.tooltip}
+            onClick={() => {
+              if (item.disabled) return;
+              restoreFocusRef.current = false;
+              item.onSelect();
+              onClose();
+            }}
+            className={`group w-full px-3 py-1.5 flex items-center justify-between gap-6 text-left text-[12px] transition-colors disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[var(--hover-bg)] focus-visible:bg-[var(--hover-bg)] focus-visible:outline-none hover:text-[var(--hover-text)] focus-visible:text-[var(--hover-text)] ${item.danger
+              ? "text-[var(--status-danger)]"
+              : "text-[var(--text-primary)]"
+              }`}
+          >
+            <span className="flex items-center gap-2">
+              {item.checked !== undefined && (
+                <span
+                  data-testid={item.checked ? `menuitem-check-indicator-${item.id}` : undefined}
+                  className="w-3 text-center font-bold text-[var(--accent-primary)] text-[11px]"
+                >
+                  {item.checked ? "✓" : ""}
+                </span>
+              )}
+              <span>{item.label}</span>
+            </span>
+            {item.shortcut && (
+              <span className="text-[10.5px] font-mono text-[var(--text-muted)] group-hover:text-[var(--hover-muted-text)] group-focus-visible:text-[var(--hover-muted-text)]">
+                {item.shortcut}
+              </span>
+            )}
+          </button>
+        </React.Fragment>
       ))}
     </div>
   );

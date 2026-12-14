@@ -38,7 +38,7 @@ export const ResultsOverviewTab: React.FC<ResultsOverviewTabProps> = ({
     ? Object.keys(snapshot.connectivity.nodes).length
     : 0;
 
-  // Derive quick summary stats from snapshot if DC or AC
+  // Derive quick summary stats from snapshot (DC, AC, or Transient)
   let totalAbsorbedPower = 0;
   let maxNodeVoltage = 0;
 
@@ -67,6 +67,48 @@ export const ResultsOverviewTab: React.FC<ResultsOverviewTabProps> = ({
             val.value.real * val.value.real + val.value.imag * val.value.imag,
           );
           if (mag > maxNodeVoltage) maxNodeVoltage = mag;
+        }
+      }
+    } else if (snapshot.mode === "transient") {
+      // In Transient mode:
+      // 1. Max |V| is the maximum node voltage magnitude across all nodes and all time points.
+      // 2. Total absorbed power is the peak instantaneous absorbed power: max_t sum_{comp, p_comp(t)>0} p_comp(t).
+      const compIds = Object.keys(snapshot.componentVoltages);
+      const firstNodeMeas = Object.values(snapshot.nodeVoltages)[0];
+      const numPoints = (firstNodeMeas && firstNodeMeas.kind === "waveform") ? firstNodeMeas.values.length : 0;
+
+      if (numPoints > 0) {
+        const pAbsPerSample = new Float64Array(numPoints);
+        for (const cid of compIds) {
+          const vMeas = snapshot.componentVoltages[cid];
+          const iMeas = snapshot.branchCurrents[cid];
+          if (vMeas?.kind === "waveform" && iMeas?.kind === "waveform") {
+            const vArr = vMeas.values;
+            const iArr = iMeas.values;
+            const len = Math.min(numPoints, vArr.length, iArr.length);
+            for (let k = 0; k < len; k++) {
+              const p = vArr[k] * iArr[k];
+              if (p > 0 && isFinite(p)) {
+                pAbsPerSample[k] += p;
+              }
+            }
+          }
+        }
+        for (let k = 0; k < numPoints; k++) {
+          if (pAbsPerSample[k] > totalAbsorbedPower) {
+            totalAbsorbedPower = pAbsPerSample[k];
+          }
+        }
+      }
+
+      for (const val of Object.values(snapshot.nodeVoltages)) {
+        if (val.kind === "waveform") {
+          for (const sample of val.values) {
+            if (isFinite(sample)) {
+              const absV = Math.abs(sample);
+              if (absV > maxNodeVoltage) maxNodeVoltage = absV;
+            }
+          }
         }
       }
     }
@@ -192,7 +234,8 @@ export const ResultsOverviewTab: React.FC<ResultsOverviewTabProps> = ({
             {maxNodeVoltage > 0 ? `Max |V|: ${formatEngineering(maxNodeVoltage, "V")}` : "0.000 V"}
           </span>
           <span className="text-[10.5px] text-[var(--text-secondary)]">
-            Total P_abs: {formatEngineering(totalAbsorbedPower, "W")}
+            {mode === "transient" ? "Peak P_abs: " : "Total P_abs: "}
+            {formatEngineering(totalAbsorbedPower, "W")}
           </span>
         </div>
       </div>

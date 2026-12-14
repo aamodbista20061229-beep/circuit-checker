@@ -77,36 +77,26 @@ describe("Layout Presets, Persistence & Smart Assistance (Phases 5 & 6)", () => 
     expect(saved.sidebarWidth).toBeGreaterThanOrEqual(320);
   });
 
-  it("toggles Smart Assistance via the toolbar button and persists state", () => {
+  it("keeps Smart Assistance enabled by default without standalone toggle or floating button", () => {
     render(<App />);
 
-    const toggle = screen.getByTestId("smart-assistance-toggle");
-    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByTestId("smart-assistance-toggle")).toBeNull();
+    expect(screen.queryByText(/Ask AI Assistant/i)).toBeNull();
 
-    // Click to turn OFF
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
-
-    let saved = JSON.parse(localStorage.getItem(WORKSPACE_PREFERENCES_KEY) || "{}");
-    expect(saved.smartAssistanceEnabled).toBe(false);
-
-    // Click to turn back ON
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-pressed")).toBe("true");
-
-    saved = JSON.parse(localStorage.getItem(WORKSPACE_PREFERENCES_KEY) || "{}");
-    expect(saved.smartAssistanceEnabled).toBe(true);
+    // Preferences should default to smartAssistanceEnabled: true
+    const saved = JSON.parse(localStorage.getItem(WORKSPACE_PREFERENCES_KEY) || "{}");
+    expect(saved.smartAssistanceEnabled ?? true).toBe(true);
   });
 
   it("toggles Smart Assistance via Alt+S shortcut with editable target protection", () => {
     render(<App />);
 
-    const toggle = screen.getByTestId("smart-assistance-toggle");
-    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByTestId("smart-assistance-toggle")).toBeNull();
 
-    // Press Alt+S in window
+    // Press Alt+S in window -> toggles preference to false
     fireEvent.keyDown(window, { key: "s", altKey: true });
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    let saved = JSON.parse(localStorage.getItem(WORKSPACE_PREFERENCES_KEY) || "{}");
+    expect(saved.smartAssistanceEnabled).toBe(false);
 
     // Create a dummy input and focus it
     const input = document.createElement("input");
@@ -115,13 +105,15 @@ describe("Layout Presets, Persistence & Smart Assistance (Phases 5 & 6)", () => 
 
     // Press Alt+S while input is focused -> should NOT toggle
     fireEvent.keyDown(input, { key: "s", altKey: true });
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    saved = JSON.parse(localStorage.getItem(WORKSPACE_PREFERENCES_KEY) || "{}");
+    expect(saved.smartAssistanceEnabled).toBe(false);
 
     document.body.removeChild(input);
 
     // Press Alt+S outside input -> toggles back ON
     fireEvent.keyDown(window, { key: "s", altKey: true });
-    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    saved = JSON.parse(localStorage.getItem(WORKSPACE_PREFERENCES_KEY) || "{}");
+    expect(saved.smartAssistanceEnabled).toBe(true);
   });
 
   it("preserves 20px grid snapping, wire attachment, ground placement, and orthogonal routing when Smart Assistance is disabled", () => {
@@ -142,9 +134,6 @@ describe("Layout Presets, Persistence & Smart Assistance (Phases 5 & 6)", () => 
     );
 
     const { container } = render(<App />);
-
-    const toggle = screen.getByTestId("smart-assistance-toggle");
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
 
     const main = container.querySelector("main");
     const pane = container.querySelector(".react-flow__pane");

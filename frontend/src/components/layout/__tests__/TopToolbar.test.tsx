@@ -297,4 +297,10 @@ describe("TopToolbar Simulation Controls (Professional VS Codium Minimalism)", (
     renderToolbar();
     expect(screen.queryByTestId("toolbar-toggle-results")).toBeNull();
   });
+
+  it("does not render standalone measurement visibility or smart assistance toggle buttons", () => {
+    renderToolbar();
+    expect(screen.queryByTestId("measurements-visibility-toggle")).toBeNull();
+    expect(screen.queryByTestId("smart-assistance-toggle")).toBeNull();
+  });
 });

@@ -8,7 +8,8 @@ from sqlalchemy.orm import sessionmaker
 
 from app.core.config import Settings
 from app.db.models import Base
-from app.db.session import create_db_engine, get_db
+from app.db.session import create_db_engine, create_mutation_engine, get_db
+import app.db.session as session_module
 from app.main import create_app
 
 
@@ -57,6 +58,14 @@ def api_client(tmp_path: Path):
     Base.metadata.create_all(bind=engine)
     TestingSession = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
+    old_mutation_engine = session_module._mutation_engine
+    old_engine = session_module._engine
+    old_session_local = session_module._SessionLocal
+
+    session_module._mutation_engine = create_mutation_engine(f"sqlite:///{db_file}")
+    session_module._engine = engine
+    session_module._SessionLocal = TestingSession
+
     app = create_app(Settings(app_env="test", database_url=f"sqlite:///{db_file}"))
 
     def _override_get_db():
@@ -67,8 +76,13 @@ def api_client(tmp_path: Path):
             db.close()
 
     app.dependency_overrides[get_db] = _override_get_db
-    with TestClient(app) as client:
-        yield client
+    try:
+        with TestClient(app) as client:
+            yield client
+    finally:
+        session_module._mutation_engine = old_mutation_engine
+        session_module._engine = old_engine
+        session_module._SessionLocal = old_session_local
 
 
 def test_workspace_isolation_and_project_crud_and_revisions(api_client: TestClient) -> None:
@@ -234,4 +248,75 @@ def test_simulation_result_includes_connectivity_contract(api_client: TestClient
     }
     assert mapped_terms == expected_terms
     assert set(connectivity["junction_nodes"]) == {"j0"}
+
+
+def test_project_api_schema_contract_enforcement(api_client: TestClient) -> None:
+    tok = api_client.post("/api/v1/workspaces", json={"name": "Contract WS"}).json()[
+        "workspace_token"
+    ]
+
+    # 1. Project creation rejects circuit_data and metadata_json (extra fields forbidden)
+    bad_create = api_client.post(
+        "/api/v1/projects",
+        headers={"X-Workspace-Token": tok},
+        json={
+            "name": "Bad Project",
+            "circuit_data": _valid_rc_circuit(10.0),
+            "metadata_json": {"presentation": {}},
+        },
+    )
+    assert bad_create.status_code == 422
+
+    # 2. Project creation accepts name, circuit and returns exact ProjectResponse
+    good_create = api_client.post(
+        "/api/v1/projects",
+        headers={"X-Workspace-Token": tok},
+        json={"name": "Good Project", "circuit": _valid_rc_circuit(10.0)},
+    )
+    assert good_create.status_code == 201
+    created = good_create.json()
+    assert "id" in created
+    assert "workspace_id" in created
+    assert "name" in created
+    assert "current_revision" in created
+    assert created["current_revision"] == 1
+    assert "circuit" in created
+    assert "created_at" in created
+    assert "updated_at" in created
+    assert "circuit_data" not in created
+    assert "current_revision_number" not in created
+    assert "metadata_json" not in created
+
+    pid = created["id"]
+
+    # 3. Project update rejects circuit_data and metadata_json
+    bad_update = api_client.put(
+        f"/api/v1/projects/{pid}",
+        headers={"X-Workspace-Token": tok},
+        json={
+            "name": "Bad Update",
+            "circuit_data": _valid_rc_circuit(12.0),
+            "expected_revision": 1,
+        },
+    )
+    assert bad_update.status_code == 422
+
+    # 4. Project update accepts circuit and expected_revision, increments revision
+    good_update = api_client.put(
+        f"/api/v1/projects/{pid}",
+        headers={"X-Workspace-Token": tok},
+        json={"name": "Updated Project", "circuit": _valid_rc_circuit(12.0), "expected_revision": 1},
+    )
+    assert good_update.status_code == 200
+    updated = good_update.json()
+    assert updated["current_revision"] == 2
+    assert "circuit" in updated
+
+    # 5. List projects returns ProjectSummaryResponse with current_revision
+    listed = api_client.get(
+        "/api/v1/projects",
+        headers={"X-Workspace-Token": tok},
+    ).json()
+    assert len(listed) >= 1
+    assert any(p["id"] == pid and p["current_revision"] == 2 for p in listed)
 

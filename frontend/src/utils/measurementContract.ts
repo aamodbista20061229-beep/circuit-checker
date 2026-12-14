@@ -6,6 +6,7 @@
  */
 
 import type { CircuitDocument, EndpointRef } from "../types/circuit";
+import { sha256Hex } from "./sha256";
 import type {
   ComplexMeasurement,
   ConnectivityMap,
@@ -375,6 +376,11 @@ export function parseMeasurementSnapshot(
 }
 
 function canonicalize(value: unknown): unknown {
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new TypeError(
+      `Cannot serialize non-finite number ${value} to RFC 8785 JSON`,
+    );
+  }
   if (Array.isArray(value)) return value.map(canonicalize);
   if (isRecord(value)) {
     const sorted: Record<string, unknown> = {};
@@ -386,38 +392,94 @@ function canonicalize(value: unknown): unknown {
   return value;
 }
 
-function endpointFingerprint(endpoint: EndpointRef): string {
+/**
+ * RFC 8785 JSON Canonicalization Scheme (JCS) serializer.
+ * Rejects non-finite numbers (NaN, Infinity, -Infinity) and canonicalizes object keys.
+ */
+export function canonicalizeJcs(value: unknown): string {
+  return JSON.stringify(canonicalize(value));
+}
+
+function endpointFingerprint(endpoint: EndpointRef | string): string {
+  if (typeof endpoint === "string") {
+    return endpoint;
+  }
   return endpoint.kind === "terminal"
     ? `terminal|${endpoint.component_id}|${endpoint.terminal_id}`
     : `junction|${endpoint.junction_id}`;
 }
 
+function normalizeComponentParameters(
+  type: string,
+  rawParams?: Record<string, unknown>,
+): Record<string, unknown> {
+  const params = rawParams ?? {};
+  const normalized: Record<string, unknown> = {};
+
+  if (type === "resistor") {
+    if ("resistance" in params) normalized.resistance = params.resistance;
+  } else if (type === "capacitor") {
+    if ("capacitance" in params) normalized.capacitance = params.capacitance;
+    normalized.initial_voltage = params.initial_voltage ?? 0;
+  } else if (type === "inductor") {
+    if ("inductance" in params) normalized.inductance = params.inductance;
+    normalized.initial_current = params.initial_current ?? 0;
+  } else if (type === "dc_voltage_source") {
+    if ("voltage" in params) normalized.voltage = params.voltage;
+  } else if (type === "dc_current_source") {
+    if ("current" in params) normalized.current = params.current;
+  } else if (type === "ac_voltage_source" || type === "ac_current_source") {
+    if ("amplitude" in params) normalized.amplitude = params.amplitude;
+    if ("frequency_hz" in params) normalized.frequency_hz = params.frequency_hz;
+    normalized.phase_deg = params.phase_deg ?? 0;
+    normalized.dc_offset = params.dc_offset ?? 0;
+  } else if (type === "switch") {
+    normalized.initial_state = params.initial_state ?? "open";
+    const rawEvents = Array.isArray(params.events) ? params.events : [];
+    normalized.events = rawEvents.map((ev: any) => ({
+      target_state: ev?.target_state ?? "closed",
+      time_s: ev?.time_s ?? 0,
+    }));
+  } else {
+    for (const [k, v] of Object.entries(params)) {
+      normalized[k] = v;
+    }
+  }
+
+  return normalized;
+}
+
 /**
- * Deterministic fingerprint of electrical state only.
- *
- * Excluded: positions, rotation, labels, designators, terminal names,
- * wire waypoints, junction positions, metadata, and annotation preferences.
+ * Computes RFC 8785 JCS-compliant canonical JSON representation of electrical state.
  */
-export function computeCircuitFingerprint(circuit: CircuitDocument): string {
+export function computeCircuitCanonicalJson(circuit: CircuitDocument): string {
   const components = [...circuit.components]
     .sort((a, b) => compareStrings(a.id, b.id))
     .map((component) => ({
       id: component.id,
-      type: component.type,
+      parameters: normalizeComponentParameters(component.type, component.parameters as Record<string, unknown>),
       terminals: [...component.terminals]
         .sort((a, b) => a.order - b.order || compareStrings(a.id, b.id))
         .map((terminal) => ({ id: terminal.id, order: terminal.order })),
-      parameters: component.parameters,
+      type: component.type,
     }));
 
   const connections = circuit.connections
-    .map(
-      (connection) =>
-        [
-          endpointFingerprint(connection.source),
-          endpointFingerprint(connection.target),
-        ] as const,
-    )
+    .map((connection: any) => {
+      let ep1: string;
+      let ep2: string;
+      if (Array.isArray(connection) && connection.length === 2) {
+        ep1 = endpointFingerprint(connection[0]);
+        ep2 = endpointFingerprint(connection[1]);
+      } else if (connection && typeof connection === "object" && "source" in connection && "target" in connection) {
+        ep1 = endpointFingerprint(connection.source);
+        ep2 = endpointFingerprint(connection.target);
+      } else {
+        ep1 = String(connection?.[0] ?? "");
+        ep2 = String(connection?.[1] ?? "");
+      }
+      return ep1 < ep2 ? ([ep1, ep2] as const) : ([ep2, ep1] as const);
+    })
     .sort(
       (a, b) =>
         compareStrings(a[0], b[0]) || compareStrings(a[1], b[1]),
@@ -427,21 +489,34 @@ export function computeCircuitFingerprint(circuit: CircuitDocument): string {
     .map((junction) => junction.id)
     .sort(compareStrings);
 
-  return JSON.stringify(
-    canonicalize({
-      schema_version: circuit.schema_version,
-      circuit_id: circuit.circuit_id,
-      analysis: {
-        mode: circuit.analysis.mode,
-        ac_frequency_hz: circuit.analysis.ac_frequency_hz,
-        t_stop_s: circuit.analysis.t_stop_s,
-        t_step_s: circuit.analysis.t_step_s,
-      },
-      components,
-      connections,
-      junctions,
-    }),
-  );
+  const analysis = {
+    ac_frequency_hz: circuit.analysis?.ac_frequency_hz ?? null,
+    mode: circuit.analysis?.mode ?? "dc",
+    t_step_s: circuit.analysis?.t_step_s ?? null,
+    t_stop_s: circuit.analysis?.t_stop_s ?? null,
+  };
+
+  const payload = {
+    analysis,
+    circuit_id: circuit.circuit_id,
+    components,
+    connections,
+    junctions,
+    schema_version: String(circuit.schema_version ?? "1.0"),
+  };
+
+  return canonicalizeJcs(payload);
+}
+
+/**
+ * Deterministic fingerprint of electrical state only (SHA-256 of RFC 8785 JCS canonical JSON).
+ *
+ * Excluded: positions, rotation, labels, designators, terminal names,
+ * wire waypoints, junction positions, metadata, and annotation preferences.
+ */
+export function computeCircuitFingerprint(circuit: CircuitDocument): string {
+  const canonicalJson = computeCircuitCanonicalJson(circuit);
+  return sha256Hex(canonicalJson);
 }
 
 /**

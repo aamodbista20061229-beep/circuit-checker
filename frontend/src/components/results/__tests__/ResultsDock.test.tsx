@@ -131,6 +131,8 @@ function createMockSimulation(
     cancelSimulation: vi.fn(),
     clearError: vi.fn(),
     resetSimulation: vi.fn(),
+    applySharedSimulationResult: vi.fn(() => false),
+    applySharedSimulationFailure: vi.fn(() => false),
     ...overrides,
   };
 }
@@ -285,7 +287,7 @@ describe("ResultsDock", () => {
     expect(rerunMock).toHaveBeenCalledTimes(1);
   });
 
-  it("does not auto-expand dock on simulation error and displays error in collapsed header", () => {
+  it("auto-expands dock to Diagnostics tab on simulation error and displays error details", () => {
     const error = new SimulationApiError({
       message: "Matrix singular: missing ground reference",
       code: "SINGULAR_CIRCUIT",
@@ -302,14 +304,11 @@ describe("ResultsDock", () => {
 
     render(<ResultsDock simulation={simulation} circuit={mockCircuit} />);
 
-    // Should remain collapsed at 38px
-    expect(screen.getByTestId("results-dock").style.height).toBe("38px");
+    // Auto-expands to 300px on error
+    expect(screen.getByTestId("results-dock").style.height).toBe("300px");
     expect(screen.getByText("Simulation Error")).toBeDefined();
 
-    // User can manually expand to inspect diagnostics
-    fireEvent.click(screen.getByTestId("results-dock-toggle"));
-    expect(screen.getByTestId("results-dock").style.height).toBe("300px");
-    fireEvent.click(screen.getByTestId("tab-diagnostics"));
+    // Diagnostics tab is automatically selected
     expect(screen.getByTestId("diagnostics-tab")).toBeDefined();
     expect(screen.getByText(/Matrix singular: missing ground reference/i)).toBeDefined();
     expect(screen.getByText(/Add a ground \(GND\) component/i)).toBeDefined();
@@ -331,8 +330,8 @@ describe("ResultsDock", () => {
 
     render(<ResultsDock simulation={simulation} circuit={mockCircuit} />);
 
-    // Should be able to view previous DC operating point table
-    fireEvent.click(screen.getByTestId("results-dock-toggle"));
+    // Dock auto-expands on error, previous results retained and accessible via table tab
+    expect(screen.getByTestId("results-dock").style.height).toBe("300px");
     fireEvent.click(screen.getByTestId("tab-table"));
     expect(screen.getByTestId("results-table-tab")).toBeDefined();
     expect(screen.getByLabelText("R1")).toBeDefined();
@@ -474,5 +473,48 @@ describe("ResultsDock", () => {
     expect(screen.getByText("ngspice Cross-Verification")).toBeDefined();
     expect(screen.getByText("V(n1)")).toBeDefined();
     expect(screen.getByText("PASS")).toBeDefined();
+  });
+
+  it("calls onSelectComponent when clicking an affected component ID in Diagnostics tab", () => {
+    const onSelect = vi.fn();
+    const error = new SimulationApiError({
+      message: "Unconnected terminal on resistor R1",
+      code: "DISCONNECTED_TERMINAL",
+      statusCode: 422,
+    });
+
+    const simulation = createMockSimulation({
+      status: "error",
+      error,
+      errorMessage: error.message,
+      snapshot: null,
+      validation: {
+        circuit_id: "test-circuit-1",
+        is_valid: false,
+        readiness: { dc: false, ac: false, transient: false },
+        diagnostics: [
+          {
+            code: "DISCONNECTED_TERMINAL",
+            message: "Resistor R1 terminal is unconnected",
+            severity: "error",
+            component_ids: ["R1"],
+            node_ids: [],
+          },
+        ],
+      },
+    });
+
+    render(
+      <ResultsDock
+        simulation={simulation}
+        circuit={mockCircuit}
+        onSelectComponent={onSelect}
+      />
+    );
+
+    const compBtn = screen.getByRole("button", { name: "Focus component R1" });
+    expect(compBtn).toBeDefined();
+    fireEvent.click(compBtn);
+    expect(onSelect).toHaveBeenCalledWith("R1");
   });
 });

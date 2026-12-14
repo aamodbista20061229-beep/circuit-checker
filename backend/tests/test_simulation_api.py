@@ -7,7 +7,8 @@ from sqlalchemy.orm import sessionmaker
 
 from app.core.config import Settings
 from app.db.models import Base, Project, ProjectRevision, SimulationRun, Workspace
-from app.db.session import create_db_engine, get_db
+from app.db.session import create_db_engine, create_mutation_engine, get_db
+import app.db.session as session_module
 from app.main import create_app
 
 
@@ -237,6 +238,14 @@ def db_client(tmp_path: Path):
     Base.metadata.create_all(bind=engine)
     TestingSession = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
+    old_mutation_engine = session_module._mutation_engine
+    old_engine = session_module._engine
+    old_session_local = session_module._SessionLocal
+
+    session_module._mutation_engine = create_mutation_engine(f"sqlite:///{db_file}")
+    session_module._engine = engine
+    session_module._SessionLocal = TestingSession
+
     app = create_app(Settings(app_env="test", database_url=f"sqlite:///{db_file}"))
 
     def _override_get_db():
@@ -247,8 +256,13 @@ def db_client(tmp_path: Path):
             db.close()
 
     app.dependency_overrides[get_db] = _override_get_db
-    with TestClient(app) as test_client:
-        yield test_client, TestingSession
+    try:
+        with TestClient(app) as test_client:
+            yield test_client, TestingSession
+    finally:
+        session_module._mutation_engine = old_mutation_engine
+        session_module._engine = old_engine
+        session_module._SessionLocal = old_session_local
 
 
 # 1. Valid DC simulation

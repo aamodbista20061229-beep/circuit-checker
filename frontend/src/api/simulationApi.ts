@@ -111,3 +111,78 @@ export async function validateCircuit(
   const data = (await response.json()) as ValidationResponse;
   return data;
 }
+
+/**
+ * Fetches a specific simulation run by ID for a project.
+ *
+ * Endpoint: GET /api/v1/projects/:projectId/simulations/:runId
+ */
+export async function getProjectSimulationRun(
+  projectId: string,
+  runId: string,
+  signal?: AbortSignal,
+): Promise<SimulationResponse> {
+  const url = `${customBaseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/simulations/${encodeURIComponent(runId)}`;
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+      },
+      signal,
+    });
+  } catch (error) {
+    throw SimulationApiError.fromNetworkError(error);
+  }
+
+  if (!response.ok) {
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      // Non-JSON fallback
+    }
+    throw SimulationApiError.fromApiResponse(response.status, body);
+  }
+
+  return (await response.json()) as SimulationResponse;
+}
+
+/**
+ * Fetches the most recent simulation run for a project.
+ *
+ * Endpoint: GET /api/v1/projects/:projectId/simulations/latest
+ */
+export async function getLatestProjectSimulationRun(
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<SimulationResponse> {
+  const url = `${customBaseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/simulations/latest`;
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+      },
+      signal,
+    });
+  } catch (error) {
+    throw SimulationApiError.fromNetworkError(error);
+  }
+
+  if (!response.ok) {
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      // Non-JSON fallback
+    }
+    throw SimulationApiError.fromApiResponse(response.status, body);
+  }
+
+  return (await response.json()) as SimulationResponse;
+}

@@ -38,14 +38,51 @@ import {
   loadActiveProject,
   saveActiveProject,
 } from "./utils/projectStorage";
-import { createEmptyProjectDocument } from "./types/project";
+import { createEmptyProjectDocument, type ProjectDocument } from "./types/project";
+import {
+  saveRevision,
+  executeRemoteUndo,
+  executeRemoteRedo,
+  openRemoteProject,
+  resolveConflictFork,
+  resolveConflictLoadRemote,
+  resolveConflictReplaceRemote,
+  type SaveRevisionResult,
+} from "./services/projectSyncService";
+import { useCollaboration } from "./hooks/useCollaboration";
+import { RevisionConflictModal } from "./components/auth/RevisionConflictModal";
+import { LandingPage } from "./components/landing/LandingPage";
+import { ProjectDashboard } from "./components/dashboard/ProjectDashboard";
+import { AuthModal } from "./components/auth/AuthModal";
+import { ClaimProjectsModal } from "./components/auth/ClaimProjectsModal";
+import { ShareProjectModal } from "./components/auth/ShareProjectModal";
+import { InvitationAcceptModal } from "./components/auth/InvitationAcceptModal";
+import { extractAndScrubInvitationToken, loadInvitationPreview } from "./auth/invitationHandler";
+import type { InvitationPreview } from "./auth/types";
 
 import {
   componentToDisplayParams,
+  createEmptyCircuitDocument,
   toBackendAnalysisMode,
   toCatalogType,
 } from "./utils/circuitAdapter";
 import { computeCircuitRouting } from "./utils/wireGeometry";
+
+export type AppView = "landing" | "editor" | "dashboard";
+
+export function parseRoute(hash: string): AppView {
+  const normalized = (hash || "").replace(/^#\/?/, "").toLowerCase();
+  if (normalized.startsWith("invite=")) {
+    return "editor";
+  }
+  if (normalized === "landing") {
+    return "landing";
+  }
+  if (normalized === "dashboard") {
+    return "dashboard";
+  }
+  return "editor";
+}
 
 
 
@@ -54,6 +91,7 @@ const WorkspaceApp: React.FC = () => {
     loadWorkspacePreferences(),
   );
   const [activePlacementItem, setActivePlacementItem] = useState<ComponentCatalogItem | null>(null);
+  const [currentProjectDoc, setCurrentProjectDoc] = useState<ProjectDocument | null>(null);
   const [placementRotation, setPlacementRotation] = useState<number>(0);
   const [isPropertiesOpen, setIsPropertiesOpen] = useState<boolean>(false);
   const [isComponentBrowserOpen, setIsComponentBrowserOpen] = useState<boolean>(false);
@@ -66,6 +104,54 @@ const WorkspaceApp: React.FC = () => {
     isManipulating: false,
   });
   const canvasRef = useRef<CircuitCanvasHandle>(null);
+
+  // App view routing
+  const [currentView, setCurrentView] = useState<AppView>(() => {
+    if (typeof window !== "undefined") {
+      return parseRoute(window.location.hash);
+    }
+    return "editor";
+  });
+
+  const navigate = useCallback((view: AppView) => {
+    setCurrentView(view);
+    if (typeof window !== "undefined") {
+      window.location.hash = `#/${view}`;
+    }
+  }, []);
+
+  useEffect(() => {
+    const handleHashChange = () => {
+      setCurrentView(parseRoute(window.location.hash));
+    };
+    window.addEventListener("hashchange", handleHashChange);
+    return () => window.removeEventListener("hashchange", handleHashChange);
+  }, []);
+
+  // Modal dialog states
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [authInitialMode, setAuthInitialMode] = useState<"login" | "register">("login");
+  const [isClaimModalOpen, setIsClaimModalOpen] = useState(false);
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
+  const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(null);
+  const [invitationPreview, setInvitationPreview] = useState<InvitationPreview | null>(null);
+
+  // Extract and load invitation token if present in URL
+  useEffect(() => {
+    const token = extractAndScrubInvitationToken();
+    if (token) {
+      setPendingInviteToken(token);
+      void loadInvitationPreview(token)
+        .then((preview) => {
+          setInvitationPreview(preview);
+          setIsInviteModalOpen(true);
+        })
+        .catch((err) => {
+          console.error("Failed to load invitation preview:", err);
+        });
+    }
+  }, []);
 
   // Synchronous ref for centralized keydown coordination without stale closures
   const coordinatorStateRef = useRef({
@@ -199,6 +285,7 @@ const WorkspaceApp: React.FC = () => {
       try {
         const stored = await loadActiveProject(editor.circuit);
         if (isMounted && stored) {
+          setCurrentProjectDoc(stored);
           editor.loadProject(stored.circuit, stored.presentation.groups);
         }
       } catch {
@@ -215,10 +302,36 @@ const WorkspaceApp: React.FC = () => {
 
   useEffect(() => {
     if (!isLoadedRef.current) return;
-    const timer = setTimeout(() => {
-      const projectDoc = createEmptyProjectDocument(editor.circuit);
-      projectDoc.presentation.groups = editor.groups;
-      void saveActiveProject(projectDoc);
+    const timer = setTimeout(async () => {
+      const updatedDoc: ProjectDocument = currentProjectDoc
+        ? {
+            ...currentProjectDoc,
+            circuit: editor.circuit,
+            presentation: { groups: editor.groups },
+            project: { ...currentProjectDoc.project, updatedAt: new Date().toISOString() },
+            sync: currentProjectDoc.sync ? { ...currentProjectDoc.sync, hasUnsyncedWork: true } : undefined,
+          }
+        : {
+            ...createEmptyProjectDocument(editor.circuit),
+            presentation: { groups: editor.groups },
+          };
+
+      setCurrentProjectDoc(updatedDoc);
+      await saveActiveProject(updatedDoc);
+
+      if (updatedDoc.sync) {
+        try {
+          const res = await saveRevision(updatedDoc);
+          if (res.status === "saved" && res.updatedDoc) {
+            setCurrentProjectDoc(res.updatedDoc);
+            if (res.opId) {
+              editor.recordCommittedOpId(res.opId);
+            }
+          }
+        } catch (err) {
+          console.warn("Backend project revision sync deferred:", err);
+        }
+      }
     }, 500);
     return () => clearTimeout(timer);
   }, [editor.circuit, editor.groups]);
@@ -230,6 +343,87 @@ const WorkspaceApp: React.FC = () => {
     manipulationReason: canvasManipulation.reason,
   });
 
+  const [conflictDetails, setConflictDetails] = useState<
+    NonNullable<SaveRevisionResult["conflictDetails"]> | null
+  >(null);
+
+  // Recovery concurrency guard and queue ref
+  const isRecoveringRef = useRef(false);
+  const pendingRevisionRef = useRef<number | null>(null);
+
+  const handleRevisionGap = useCallback(
+    async (remoteRevision: number) => {
+      const activeDoc = currentProjectDoc;
+      if (!activeDoc || !activeDoc.sync) return;
+
+      const localRevision = activeDoc.sync.backendRevision;
+
+      // Rule 1: Stale / current frame rejection
+      if (remoteRevision <= localRevision) {
+        return;
+      }
+
+      // Rule 5: Concurrent recovery coalescing
+      if (isRecoveringRef.current) {
+        pendingRevisionRef.current = Math.max(
+          pendingRevisionRef.current ?? 0,
+          remoteRevision
+        );
+        return;
+      }
+
+      isRecoveringRef.current = true;
+      try {
+        // Rule 4: Dirty conflict handling (local unsynced work present)
+        if (activeDoc.sync.hasUnsyncedWork) {
+          const res = await saveRevision(activeDoc);
+          if (res.status === "conflict" && res.conflictDetails) {
+            setConflictDetails(res.conflictDetails);
+          } else if (res.status === "saved" && res.updatedDoc) {
+            setCurrentProjectDoc(res.updatedDoc);
+            if (res.opId) {
+              editor.recordCommittedOpId(res.opId);
+            }
+          }
+          return;
+        }
+
+        // Rules 2 & 3: Clean catch-up (linear or multi-step gap)
+        const remoteDoc = await openRemoteProject(
+          activeDoc.sync.backendProjectId,
+          editor.circuit
+        );
+        setCurrentProjectDoc(remoteDoc);
+        editor.loadProject(remoteDoc.circuit, remoteDoc.presentation.groups);
+      } catch (err) {
+        console.error("Revision gap catch-up error:", err);
+      } finally {
+        isRecoveringRef.current = false;
+        const queued = pendingRevisionRef.current;
+        pendingRevisionRef.current = null;
+        if (
+          queued != null &&
+          currentProjectDoc?.sync &&
+          queued > currentProjectDoc.sync.backendRevision
+        ) {
+          void handleRevisionGap(queued);
+        }
+      }
+    },
+    [currentProjectDoc, editor]
+  );
+
+  const collaboration = useCollaboration({
+    projectId: currentProjectDoc?.sync?.backendProjectId ?? null,
+    currentProjectDoc,
+    circuit: editor.circuit,
+    isSimulating: simulation.isSimulating,
+    lastRunTimestamp: simulation.lastRunTimestamp,
+    onApplyRemoteSimulation: simulation.applySharedSimulationResult,
+    onApplyRemoteSimulationFailure: simulation.applySharedSimulationFailure,
+    onRevisionGap: handleRevisionGap,
+  });
+
   // Automatically open Waveform Studio when transient simulation finishes with results
   useEffect(() => {
     if (simulation.snapshot?.mode === "transient") {
@@ -238,6 +432,48 @@ const WorkspaceApp: React.FC = () => {
     }
   }, [simulation.snapshot]);
 
+
+  const handleUndo = useCallback(async () => {
+    const backendProjectId = currentProjectDoc?.sync?.backendProjectId;
+    const targetOpId = editor.getCurrentOpId();
+    if (backendProjectId && targetOpId) {
+      try {
+        const res = await executeRemoteUndo(backendProjectId, targetOpId);
+        if (res.success && res.updatedDoc) {
+          setCurrentProjectDoc(res.updatedDoc);
+          editor.loadProject(res.updatedDoc.circuit, res.updatedDoc.presentation.groups);
+          return;
+        } else if (res.conflictMessage) {
+          console.warn("Collaborative undo conflict:", res.conflictMessage);
+          return;
+        }
+      } catch (err) {
+        console.error("Collaborative undo failed:", err);
+      }
+    }
+    editor.undo();
+  }, [currentProjectDoc, editor]);
+
+  const handleRedo = useCallback(async () => {
+    const backendProjectId = currentProjectDoc?.sync?.backendProjectId;
+    const targetOpId = editor.getNextRedoOpId();
+    if (backendProjectId && targetOpId) {
+      try {
+        const res = await executeRemoteRedo(backendProjectId, targetOpId);
+        if (res.success && res.updatedDoc) {
+          setCurrentProjectDoc(res.updatedDoc);
+          editor.loadProject(res.updatedDoc.circuit, res.updatedDoc.presentation.groups);
+          return;
+        } else if (res.conflictMessage) {
+          console.warn("Collaborative redo conflict:", res.conflictMessage);
+          return;
+        }
+      } catch (err) {
+        console.error("Collaborative redo failed:", err);
+      }
+    }
+    editor.redo();
+  }, [currentProjectDoc, editor]);
 
   const { setCenter, getZoom } = useReactFlow();
 
@@ -312,6 +548,20 @@ const WorkspaceApp: React.FC = () => {
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (currentView !== "editor") {
+        return;
+      }
+
+      if (isAuthModalOpen || isClaimModalOpen || isShareModalOpen || isInviteModalOpen) {
+        if (event.key === "Escape") {
+          setIsAuthModalOpen(false);
+          setIsClaimModalOpen(false);
+          setIsShareModalOpen(false);
+          setIsInviteModalOpen(false);
+        }
+        return;
+      }
+
       // 1. Centralized Escape Coordinator
       if (event.key === "Escape") {
         const state = coordinatorStateRef.current;
@@ -440,36 +690,97 @@ const WorkspaceApp: React.FC = () => {
   }, []);
 
   return (
-    <div
-      className="h-screen w-screen overflow-hidden"
-      style={{
-        backgroundColor: "var(--bg-main)",
-        color: "var(--text-primary)",
-        display: "grid",
-        gridTemplateAreas: isBottomDock
-          ? `
-              "toolbar toolbar   toolbar"
-              "sidebar canvas    inspector"
-              "dock    dock      dock"
-            `
-          : `
-              "toolbar toolbar   toolbar   toolbar"
-              "sidebar canvas    inspector dock"
-            `,
-        gridTemplateColumns: isBottomDock
-          ? `${effectiveSidebarWidth}px 1fr ${effectiveInspectorWidth}px`
-          : `${effectiveSidebarWidth}px 1fr ${effectiveInspectorWidth}px ${
-              preferences.isDockCollapsed ? 38 : preferences.dockWidth
-            }px`,
-        gridTemplateRows: isBottomDock
-          ? `var(--toolbar-height, 36px) 1fr ${
-              preferences.isDockCollapsed ? 38 : preferences.dockHeight
-            }px`
-          : "var(--toolbar-height, 36px) 1fr",
-      }}
-    >
-      <header style={{ gridArea: "toolbar" }} className="w-full">
-        <TopToolbar
+    <>
+      {currentView === "landing" && (
+        <LandingPage
+          onNavigateEditor={() => navigate("editor")}
+          onNavigateDashboard={() => navigate("dashboard")}
+          onOpenAuthModal={(mode) => {
+            setAuthInitialMode(mode || "login");
+            setIsAuthModalOpen(true);
+          }}
+        />
+      )}
+
+      {currentView === "dashboard" && (
+        <ProjectDashboard
+          onOpenProject={async (projectId) => {
+            try {
+              const loaded = await openRemoteProject(projectId, editor.circuit);
+              setCurrentProjectDoc(loaded);
+              editor.loadProject(loaded.circuit, loaded.presentation.groups);
+              void saveActiveProject(loaded);
+              navigate("editor");
+            } catch (err) {
+              console.error("Failed to load project:", err);
+            }
+          }}
+          onNewProject={() => {
+            const emptyCircuit = createEmptyCircuitDocument();
+            const emptyDoc = createEmptyProjectDocument(emptyCircuit, "Untitled Circuit");
+            setCurrentProjectDoc(emptyDoc);
+            editor.loadProject(emptyCircuit, []);
+            void saveActiveProject(emptyDoc);
+            navigate("editor");
+          }}
+          onBackToEditor={() => navigate("editor")}
+          onOpenAuthModal={() => {
+            setAuthInitialMode("login");
+            setIsAuthModalOpen(true);
+          }}
+          onOpenClaimModal={() => setIsClaimModalOpen(true)}
+        />
+      )}
+
+      <div
+        id="workspace-root"
+        className="h-screen w-screen overflow-hidden"
+        style={{
+          backgroundColor: "var(--bg-main)",
+          color: "var(--text-primary)",
+          display: currentView === "editor" ? "grid" : "none",
+          gridTemplateAreas: isBottomDock
+            ? `
+                "toolbar toolbar   toolbar"
+                "sidebar canvas    inspector"
+                "dock    dock      dock"
+              `
+            : `
+                "toolbar toolbar   toolbar   toolbar"
+                "sidebar canvas    inspector dock"
+              `,
+          gridTemplateColumns: isBottomDock
+            ? `${effectiveSidebarWidth}px 1fr ${effectiveInspectorWidth}px`
+            : `${effectiveSidebarWidth}px 1fr ${effectiveInspectorWidth}px ${
+                preferences.isDockCollapsed ? 38 : preferences.dockWidth
+              }px`,
+          gridTemplateRows: isBottomDock
+            ? `var(--toolbar-height, 36px) 1fr ${
+                preferences.isDockCollapsed ? 38 : preferences.dockHeight
+              }px`
+            : "var(--toolbar-height, 36px) 1fr",
+        }}
+      >
+        <header style={{ gridArea: "toolbar" }} className="w-full">
+          <TopToolbar
+            collaborators={collaboration.collaborators}
+            connectionStatus={collaboration.connectionStatus}
+            effectiveRole={currentProjectDoc?.sync?.effectiveRole || "local"}
+            onOpenShareModal={() => setIsShareModalOpen(true)}
+            onOpenAuthModal={(mode) => {
+              setAuthInitialMode(mode || "login");
+              setIsAuthModalOpen(true);
+            }}
+            onNavigateDashboard={() => navigate("dashboard")}
+            onNavigateLanding={() => navigate("landing")}
+            onOpenClaimModal={() => setIsClaimModalOpen(true)}
+            onSessionReset={() => {
+              const emptyCircuit = createEmptyCircuitDocument();
+              const emptyDoc = createEmptyProjectDocument(emptyCircuit, "Untitled Circuit");
+              setCurrentProjectDoc(emptyDoc);
+              editor.loadProject(emptyCircuit, []);
+              void saveActiveProject(emptyDoc);
+            }}
           analysisMode={
             editor.selectedAnalysisMode === "auto"
               ? "Auto"
@@ -510,8 +821,6 @@ const WorkspaceApp: React.FC = () => {
           onToggleSidebar={handleToggleSidebar}
           activePreset={preferences.activePreset}
           onSelectPreset={handleSelectPreset}
-          smartAssistanceEnabled={preferences.smartAssistanceEnabled}
-          onToggleSmartAssistance={handleToggleSmartAssistance}
           onOpenHelp={() => setIsHelpOpen(true)}
           onOpenWaveformStudio={() => {
             setIsWaveformStudioOpen(true);
@@ -673,8 +982,11 @@ const WorkspaceApp: React.FC = () => {
           }}
           canUndo={editor.canUndo}
           canRedo={editor.canRedo}
-          onUndo={editor.undo}
-          onRedo={editor.redo}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          collaborators={collaboration.collaborators}
+          onPointerMoveFlow={collaboration.broadcastCursor}
+          onSelectionChangeFlow={collaboration.broadcastSelection}
           onCreateGroup={editor.createGroup}
           onUngroup={(groupId) => {
             const targetId = groupId || editor.selectedGroupId;
@@ -803,7 +1115,97 @@ const WorkspaceApp: React.FC = () => {
         simulation={simulation}
         circuit={editor.circuit}
       />
+
+      <RevisionConflictModal
+        open={Boolean(conflictDetails)}
+        conflictDetails={conflictDetails}
+        canReplaceRemote={currentProjectDoc?.sync?.effectiveRole !== "viewer"}
+        onFork={async () => {
+          if (!currentProjectDoc) return;
+          const forked = await resolveConflictFork(
+            currentProjectDoc,
+            currentProjectDoc.sync?.workspaceId
+          );
+          setConflictDetails(null);
+          setCurrentProjectDoc(forked);
+          editor.loadProject(forked.circuit, forked.presentation.groups);
+        }}
+        onLoadRemote={async () => {
+          if (!conflictDetails) return;
+          const loaded = await resolveConflictLoadRemote(
+            conflictDetails.remoteDoc
+          );
+          setConflictDetails(null);
+          setCurrentProjectDoc(loaded);
+          editor.loadProject(loaded.circuit, loaded.presentation.groups);
+        }}
+        onReplaceRemote={async () => {
+          if (!currentProjectDoc) return;
+          const replaced = await resolveConflictReplaceRemote(
+            currentProjectDoc
+          );
+          setConflictDetails(null);
+          setCurrentProjectDoc(replaced);
+          editor.loadProject(replaced.circuit, replaced.presentation.groups);
+        }}
+        onCancel={() => setConflictDetails(null)}
+      />
     </div>
+
+    <AuthModal
+      open={isAuthModalOpen}
+      initialMode={authInitialMode}
+      onClose={() => setIsAuthModalOpen(false)}
+      onSuccess={() => {
+        setIsAuthModalOpen(false);
+      }}
+    />
+
+    <ClaimProjectsModal
+      open={isClaimModalOpen}
+      onClose={() => setIsClaimModalOpen(false)}
+      onClaimSuccess={() => {
+        setIsClaimModalOpen(false);
+      }}
+    />
+
+    <ShareProjectModal
+      open={isShareModalOpen}
+      projectDoc={currentProjectDoc || createEmptyProjectDocument(editor.circuit)}
+      onClose={() => setIsShareModalOpen(false)}
+      onProjectUpdated={(updatedDoc) => {
+        setCurrentProjectDoc(updatedDoc);
+        void saveActiveProject(updatedDoc);
+      }}
+    />
+
+    <InvitationAcceptModal
+      open={isInviteModalOpen}
+      token={pendingInviteToken}
+      preview={invitationPreview}
+      onAccepted={async (targetProjectId) => {
+        setIsInviteModalOpen(false);
+        setPendingInviteToken(null);
+        setInvitationPreview(null);
+        if (targetProjectId) {
+          try {
+            const loaded = await openRemoteProject(targetProjectId, editor.circuit);
+            setCurrentProjectDoc(loaded);
+            editor.loadProject(loaded.circuit, loaded.presentation.groups);
+            void saveActiveProject(loaded);
+            navigate("editor");
+          } catch (err) {
+            console.error("Failed to open invited project:", err);
+          }
+        }
+      }}
+      onCancel={() => {
+        setIsInviteModalOpen(false);
+        setPendingInviteToken(null);
+        setInvitationPreview(null);
+      }}
+    />
+  </>
   );
 };
 

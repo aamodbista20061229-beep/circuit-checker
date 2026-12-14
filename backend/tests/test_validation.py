@@ -111,6 +111,28 @@ def test_disconnected_and_floating_subcircuits() -> None:
     assert "FLOATING_SUBCIRCUIT" in codes
 
 
+def test_connected_circuit_with_single_unconnected_terminal_is_valid_warning() -> None:
+    """A grounded circuit with an open resistor branch produces UNCONNECTED_TERMINAL warning but is valid."""
+    doc = CircuitDocument.model_validate({
+        "circuit_id": "open_branch_grounded",
+        "metadata": {"name": "Open Branch Grounded"},
+        "components": [
+            {"id": "V1", "designator": "V1", "type": "dc_voltage_source", "parameters": {"voltage": 5.0}, "terminals": _two_terms("V1")},
+            {"id": "R1", "designator": "R1", "type": "resistor", "parameters": {"resistance": 1000.0}, "terminals": _two_terms("R1")},
+            {"id": "GND1", "designator": "GND1", "type": "ground", "parameters": {}, "terminals": [{"id": "g", "name": "gnd", "order": 0}]},
+        ],
+        "connections": [
+            {"id": "w1", "source": _term_ref("V1", "V1_1"), "target": _term_ref("R1", "R1_1")},
+            {"id": "w2", "source": _term_ref("V1", "V1_2"), "target": _term_ref("GND1", "g")},
+        ],
+    })
+    res = validate_circuit(doc, build_electrical_graph(doc))
+    assert res.is_valid is True
+    assert len(res.errors) == 0
+    assert "UNCONNECTED_TERMINAL" in [d.code for d in res.warnings]
+    assert res.readiness.dc is True
+
+
 def test_shorted_voltage_source_blocks_all_modes() -> None:
     doc = CircuitDocument.model_validate({
         "circuit_id": "short_v",

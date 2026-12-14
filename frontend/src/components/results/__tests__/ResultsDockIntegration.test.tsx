@@ -277,7 +277,7 @@ describe("ResultsDock Integration Flow (7-Step Lifecycle)", () => {
     // Switch to Overview tab to verify stale-result-banner
     fireEvent.click(screen.getByTestId("tab-overview"));
     expect(screen.getByTestId("stale-result-banner")).toBeDefined();
-    expect(screen.getByText(/Circuit modified/i)).toBeDefined();
+    expect(screen.getAllByText(/Circuit modified/i).length).toBeGreaterThanOrEqual(1);
 
     // Previous numerical results remain rendered in Table tab
     fireEvent.click(screen.getByTestId("tab-table"));
@@ -326,23 +326,19 @@ describe("ResultsDock Integration Flow (7-Step Lifecycle)", () => {
 
     fireEvent.click(screen.getByTestId("btn-run-simulation"));
 
-    // Dock MUST NOT auto-expand on error; height remains 38px
+    // Dock auto-expands to Diagnostics tab on error per specification
     await waitFor(() => {
       expect(screen.getByTestId("results-dock-error-badge")).toBeDefined();
     });
-    expect(dock.style.height).toBe("38px");
+    expect(dock.style.height).toBe("300px");
     expect(screen.getByText(/Simulation Error/i)).toBeDefined();
-    // Tabs must NOT be visible while collapsed
-    expect(screen.queryByTestId("tab-overview")).toBeNull();
+    expect(screen.getByTestId("diagnostics-tab")).toBeDefined();
+    expect(screen.getByText(/Singular matrix: floating node detected/i)).toBeDefined();
 
     // -------------------------------------------------------------------------
     // Step 7: Retained Results Verification
     // -------------------------------------------------------------------------
-    // Manually expand dock after failure
-    fireEvent.click(toggleBtn);
-    expect(dock.style.height).toBe("300px");
-
-    // Tabs are visible again
+    // Tabs are visible and previous successful snapshot is preserved in Table tab
     expect(screen.getByTestId("tab-table")).toBeDefined();
 
     // Switch to Table tab to verify previous successful snapshot is preserved
@@ -350,7 +346,7 @@ describe("ResultsDock Integration Flow (7-Step Lifecycle)", () => {
     expect(screen.getByText("R1")).toBeDefined();
     expect(screen.getByText("V1")).toBeDefined();
 
-    // Switch to Diagnostics tab to verify error details are available
+    // Switch back to Diagnostics tab to verify error details are available
     fireEvent.click(screen.getByTestId("tab-diagnostics"));
     expect(screen.getByText(/Singular matrix: floating node detected/i)).toBeDefined();
   });

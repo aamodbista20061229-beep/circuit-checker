@@ -7,11 +7,13 @@ import { MathFormattedText } from "../../utils/mathTypography";
 export interface ResultsTableTabProps {
   snapshot: MeasurementSnapshot | null;
   circuit: CircuitDocument;
+  isStale?: boolean;
 }
 
 export const ResultsTableTab: React.FC<ResultsTableTabProps> = ({
   snapshot,
   circuit,
+  isStale = false,
 }) => {
   // Map component IDs to component instance for quick lookup
   const componentMap = useMemo(() => {
@@ -62,9 +64,34 @@ export const ResultsTableTab: React.FC<ResultsTableTabProps> = ({
   return (
     <div
       data-testid="results-table-tab"
-      className="flex flex-col md:flex-row gap-2.5 p-2.5 h-full overflow-y-auto text-xs"
+      className="flex flex-col gap-2.5 p-2.5 h-full overflow-y-auto text-xs"
     >
-      {/* Node Voltages Table */}
+      {/* Stale Result Warning Banner */}
+      {isStale && (
+        <div
+          data-testid="stale-result-banner"
+          role="status"
+          className="flex items-center gap-2 px-3 py-1.5 rounded border bg-amber-500/10 border-amber-500/30 text-amber-300 shrink-0"
+        >
+          <svg
+            className="w-4 h-4 shrink-0 text-amber-400"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+          >
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+            <line x1="12" y1="9" x2="12" y2="13" />
+            <line x1="12" y1="17" x2="12.01" y2="17" />
+          </svg>
+          <span className="font-medium text-[11px]">
+            Circuit modified — table displays measurements from prior simulation.
+          </span>
+        </div>
+      )}
+
+      <div className="flex flex-col md:flex-row gap-2.5 flex-1 min-h-0">
+        {/* Node Voltages Table */}
       <div className="flex-1 flex flex-col min-w-0 border border-[var(--border-subtle)] rounded bg-[var(--bg-elevated)] overflow-hidden">
         <div className="px-3 py-2 bg-[var(--bg-main)] border-b border-[var(--border-subtle)] font-semibold text-[11px] text-[var(--text-secondary)] uppercase tracking-wider flex items-center justify-between">
           <span>Node Voltages</span>
@@ -235,6 +262,7 @@ export const ResultsTableTab: React.FC<ResultsTableTabProps> = ({
             and unmodified, subject to the solver&apos;s numerical precision.
           </p>
         </div>
+      </div>
       </div>
     </div>
   );

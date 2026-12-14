@@ -1,0 +1,256 @@
+{
+  "description": "Switched RLC Transient Circuit with unnormalized layout, reversed wire endpoints, and implicit default parameters",
+  "input_circuit": {
+    "schema_version": "1.0",
+    "circuit_id": "rlc-transient-test",
+    "metadata": {
+      "name": "Switched RLC Transient Circuit",
+      "description": "Transient RLC test with switch event"
+    },
+    "analysis": {
+      "mode": "transient",
+      "ac_frequency_hz": null,
+      "t_stop_s": 0.01,
+      "t_step_s": 0.0001
+    },
+    "components": [
+      {
+        "id": "v1",
+        "type": "dc_voltage_source",
+        "designator": "V1",
+        "terminals": [
+          { "id": "v1_p", "name": "+", "order": 0 },
+          { "id": "v1_n", "name": "-", "order": 1 }
+        ],
+        "parameters": {
+          "voltage": 5.0
+        },
+        "visual": {
+          "position": { "x": 50.0, "y": 100.0 },
+          "rotation": 0.0,
+          "label_visible": true
+        }
+      },
+      {
+        "id": "s1",
+        "type": "switch",
+        "designator": "S1",
+        "terminals": [
+          { "id": "s1_1", "name": "1", "order": 0 },
+          { "id": "s1_2", "name": "2", "order": 1 }
+        ],
+        "parameters": {
+          "events": [
+            { "time_s": 0.002, "target_state": "closed" }
+          ]
+        },
+        "visual": {
+          "position": { "x": 150.0, "y": 100.0 },
+          "rotation": 0.0,
+          "label_visible": true
+        }
+      },
+      {
+        "id": "r1",
+        "type": "resistor",
+        "designator": "R1",
+        "terminals": [
+          { "id": "r1_1", "name": "1", "order": 0 },
+          { "id": "r1_2", "name": "2", "order": 1 }
+        ],
+        "parameters": {
+          "resistance": 50.0
+        },
+        "visual": {
+          "position": { "x": 250.0, "y": 100.0 },
+          "rotation": 0.0,
+          "label_visible": true
+        }
+      },
+      {
+        "id": "l1",
+        "type": "inductor",
+        "designator": "L1",
+        "terminals": [
+          { "id": "l1_1", "name": "1", "order": 0 },
+          { "id": "l1_2", "name": "2", "order": 1 }
+        ],
+        "parameters": {
+          "inductance": 0.05
+        },
+        "visual": {
+          "position": { "x": 350.0, "y": 100.0 },
+          "rotation": 0.0,
+          "label_visible": true
+        }
+      },
+      {
+        "id": "c1",
+        "type": "capacitor",
+        "designator": "C1",
+        "terminals": [
+          { "id": "c1_1", "name": "1", "order": 0 },
+          { "id": "c1_2", "name": "2", "order": 1 }
+        ],
+        "parameters": {
+          "capacitance": 0.00001
+        },
+        "visual": {
+          "position": { "x": 450.0, "y": 150.0 },
+          "rotation": 90.0,
+          "label_visible": true
+        }
+      },
+      {
+        "id": "gnd",
+        "type": "ground",
+        "designator": "GND1",
+        "terminals": [
+          { "id": "gnd_1", "name": "GND", "order": 0 }
+        ],
+        "parameters": {},
+        "visual": {
+          "position": { "x": 250.0, "y": 250.0 },
+          "rotation": 0.0,
+          "label_visible": true
+        }
+      }
+    ],
+    "connections": [
+      [
+        "terminal|v1|v1_p",
+        "terminal|s1|s1_1"
+      ],
+      [
+        "terminal|r1|r1_1",
+        "terminal|s1|s1_2"
+      ],
+      [
+        "terminal|l1|l1_1",
+        "terminal|r1|r1_2"
+      ],
+      [
+        "terminal|c1|c1_1",
+        "terminal|l1|l1_2"
+      ],
+      [
+        "terminal|gnd|gnd_1",
+        "terminal|c1|c1_2"
+      ],
+      [
+        "terminal|v1|v1_n",
+        "terminal|gnd|gnd_1"
+      ]
+    ],
+    "junctions": []
+  },
+  "expected_normalized_payload": {
+    "analysis": {
+      "ac_frequency_hz": null,
+      "mode": "transient",
+      "t_step_s": 0.0001,
+      "t_stop_s": 0.01
+    },
+    "circuit_id": "rlc-transient-test",
+    "components": [
+      {
+        "id": "c1",
+        "parameters": {
+          "capacitance": 0.00001,
+          "initial_voltage": 0
+        },
+        "terminals": [
+          { "id": "c1_1", "order": 0 },
+          { "id": "c1_2", "order": 1 }
+        ],
+        "type": "capacitor"
+      },
+      {
+        "id": "gnd",
+        "parameters": {},
+        "terminals": [
+          { "id": "gnd_1", "order": 0 }
+        ],
+        "type": "ground"
+      },
+      {
+        "id": "l1",
+        "parameters": {
+          "inductance": 0.05,
+          "initial_current": 0
+        },
+        "terminals": [
+          { "id": "l1_1", "order": 0 },
+          { "id": "l1_2", "order": 1 }
+        ],
+        "type": "inductor"
+      },
+      {
+        "id": "r1",
+        "parameters": {
+          "resistance": 50
+        },
+        "terminals": [
+          { "id": "r1_1", "order": 0 },
+          { "id": "r1_2", "order": 1 }
+        ],
+        "type": "resistor"
+      },
+      {
+        "id": "s1",
+        "parameters": {
+          "events": [
+            { "target_state": "closed", "time_s": 0.002 }
+          ],
+          "initial_state": "open"
+        },
+        "terminals": [
+          { "id": "s1_1", "order": 0 },
+          { "id": "s1_2", "order": 1 }
+        ],
+        "type": "switch"
+      },
+      {
+        "id": "v1",
+        "parameters": {
+          "voltage": 5
+        },
+        "terminals": [
+          { "id": "v1_p", "order": 0 },
+          { "id": "v1_n", "order": 1 }
+        ],
+        "type": "dc_voltage_source"
+      }
+    ],
+    "connections": [
+      [
+        "terminal|c1|c1_1",
+        "terminal|l1|l1_2"
+      ],
+      [
+        "terminal|c1|c1_2",
+        "terminal|gnd|gnd_1"
+      ],
+      [
+        "terminal|gnd|gnd_1",
+        "terminal|v1|v1_n"
+      ],
+      [
+        "terminal|l1|l1_1",
+        "terminal|r1|r1_2"
+      ],
+      [
+        "terminal|r1|r1_1",
+        "terminal|s1|s1_2"
+      ],
+      [
+        "terminal|s1|s1_1",
+        "terminal|v1|v1_p"
+      ]
+    ],
+    "junctions": [],
+    "schema_version": "1.0"
+  },
+  "expected_canonical_json": "{\"analysis\":{\"ac_frequency_hz\":null,\"mode\":\"transient\",\"t_step_s\":0.0001,\"t_stop_s\":0.01},\"circuit_id\":\"rlc-transient-test\",\"components\":[{\"id\":\"c1\",\"parameters\":{\"capacitance\":0.00001,\"initial_voltage\":0},\"terminals\":[{\"id\":\"c1_1\",\"order\":0},{\"id\":\"c1_2\",\"order\":1}],\"type\":\"capacitor\"},{\"id\":\"gnd\",\"parameters\":{},\"terminals\":[{\"id\":\"gnd_1\",\"order\":0}],\"type\":\"ground\"},{\"id\":\"l1\",\"parameters\":{\"inductance\":0.05,\"initial_current\":0},\"terminals\":[{\"id\":\"l1_1\",\"order\":0},{\"id\":\"l1_2\",\"order\":1}],\"type\":\"inductor\"},{\"id\":\"r1\",\"parameters\":{\"resistance\":50},\"terminals\":[{\"id\":\"r1_1\",\"order\":0},{\"id\":\"r1_2\",\"order\":1}],\"type\":\"resistor\"},{\"id\":\"s1\",\"parameters\":{\"events\":[{\"target_state\":\"closed\",\"time_s\":0.002}],\"initial_state\":\"open\"},\"terminals\":[{\"id\":\"s1_1\",\"order\":0},{\"id\":\"s1_2\",\"order\":1}],\"type\":\"switch\"},{\"id\":\"v1\",\"parameters\":{\"voltage\":5},\"terminals\":[{\"id\":\"v1_p\",\"order\":0},{\"id\":\"v1_n\",\"order\":1}],\"type\":\"dc_voltage_source\"}],\"connections\":[[\"terminal|c1|c1_1\",\"terminal|l1|l1_2\"],[\"terminal|c1|c1_2\",\"terminal|gnd|gnd_1\"],[\"terminal|gnd|gnd_1\",\"terminal|v1|v1_n\"],[\"terminal|l1|l1_1\",\"terminal|r1|r1_2\"],[\"terminal|r1|r1_1\",\"terminal|s1|s1_2\"],[\"terminal|s1|s1_1\",\"terminal|v1|v1_p\"]],\"junctions\":[],\"schema_version\":\"1.0\"}",
+  "expected_sha256": "63fed0ab61a841ce44d11f61a4008030d1217a4f5315c8b06755c39863376a2e"
+}

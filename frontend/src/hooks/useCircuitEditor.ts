@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type {
   BackendAnalysisMode,
   CircuitComponent,
@@ -48,6 +48,7 @@ interface CircuitClipboard {
 interface EditorSnapshot {
   document: CircuitDocument;
   groups: CircuitGroup[];
+  opId?: string;
 }
 
 interface EditorHistory {
@@ -56,7 +57,12 @@ interface EditorHistory {
   future: EditorSnapshot[];
 }
 
-function pushHistory(state: EditorHistory, nextDoc: CircuitDocument, nextGroups?: CircuitGroup[]): EditorHistory {
+function pushHistory(
+  state: EditorHistory,
+  nextDoc: CircuitDocument,
+  nextGroups?: CircuitGroup[],
+  opId?: string
+): EditorHistory {
   const nextPast = [...state.past, state.present];
   if (nextPast.length > MAX_HISTORY) {
     nextPast.shift();
@@ -66,12 +72,16 @@ function pushHistory(state: EditorHistory, nextDoc: CircuitDocument, nextGroups?
     present: {
       document: nextDoc,
       groups: nextGroups ?? state.present.groups,
+      opId,
     },
     future: [],
   };
 }
 
 export function useCircuitEditor(initialDoc?: CircuitDocument, initialGroups?: CircuitGroup[]) {
+  const mutationVersionRef = useRef<number>(1);
+  const [mutationVersion, setMutationVersion] = useState<number>(1);
+
   const [history, setHistory] = useState<EditorHistory>(() => ({
     past: [],
     present: {
@@ -107,18 +117,63 @@ export function useCircuitEditor(initialDoc?: CircuitDocument, initialGroups?: C
     setSelectedAnalysisMode("auto");
   }, []);
 
-  const loadProject = useCallback((doc: CircuitDocument, newGroups?: CircuitGroup[]) => {
+  const loadProject = useCallback((doc: CircuitDocument, newGroups?: CircuitGroup[], opId?: string) => {
+    mutationVersionRef.current += 1;
+    setMutationVersion(mutationVersionRef.current);
     setHistory({
       past: [],
       present: {
         document: doc,
         groups: newGroups ?? [],
+        opId,
       },
       future: [],
     });
     setSelectedNodeIds(new Set());
     setSelectedEdgeIds(new Set());
   }, []);
+
+  const recordCommittedOpId = useCallback((opId: string) => {
+    setHistory((prev) => ({
+      ...prev,
+      present: {
+        ...prev.present,
+        opId,
+      },
+    }));
+  }, []);
+
+  const getCurrentOpId = useCallback((): string | undefined => {
+    return history.present.opId;
+  }, [history.present.opId]);
+
+  const getNextRedoOpId = useCallback((): string | undefined => {
+    return history.future[0]?.opId;
+  }, [history.future]);
+
+  const replaceDocumentIfVersionMatches = useCallback(
+    (expectedVersion: number, newDoc: CircuitDocument, newGroups?: CircuitGroup[]): boolean => {
+      if (mutationVersionRef.current !== expectedVersion) {
+        return false;
+      }
+      mutationVersionRef.current += 1;
+      setMutationVersion(mutationVersionRef.current);
+      setHistory({
+        past: [],
+        present: {
+          document: newDoc,
+          groups: newGroups ?? [],
+        },
+        future: [],
+      });
+      setSelectedNodeIds(new Set());
+      setSelectedEdgeIds(new Set());
+      return true;
+    },
+    [],
+  );
+
+  const getMutationVersion = useCallback(() => mutationVersionRef.current, []);
 
   // Synchronized active circuit for consumer components
   const activeCircuit = useMemo<CircuitDocument>(() => {
@@ -272,6 +327,8 @@ export function useCircuitEditor(initialDoc?: CircuitDocument, initialGroups?: C
         if (nextDoc === prev.present.document && groupsUnchanged) {
           return prev;
         }
+        mutationVersionRef.current += 1;
+        setMutationVersion(mutationVersionRef.current);
         return pushHistory(prev, nextDoc, cleanedGroups);
       });
     },
@@ -281,6 +338,8 @@ export function useCircuitEditor(initialDoc?: CircuitDocument, initialGroups?: C
   const undo = useCallback(() => {
     setHistory((prev) => {
       if (prev.past.length === 0) return prev;
+      mutationVersionRef.current += 1;
+      setMutationVersion(mutationVersionRef.current);
       const previous = prev.past[prev.past.length - 1];
       return {
         past: prev.past.slice(0, -1),
@@ -293,6 +352,8 @@ export function useCircuitEditor(initialDoc?: CircuitDocument, initialGroups?: C
   const redo = useCallback(() => {
     setHistory((prev) => {
       if (prev.future.length === 0) return prev;
+      mutationVersionRef.current += 1;
+      setMutationVersion(mutationVersionRef.current);
       const next = prev.future[0];
       return {
         past: [...prev.past, prev.present].slice(-MAX_HISTORY),
@@ -1368,5 +1429,11 @@ export function useCircuitEditor(initialDoc?: CircuitDocument, initialGroups?: C
     placeGroundAttached,
     setAnalysisMode,
     setCommonAcFrequency,
+    mutationVersion,
+    getMutationVersion,
+    replaceDocumentIfVersionMatches,
+    recordCommittedOpId,
+    getCurrentOpId,
+    getNextRedoOpId,
   };
 }

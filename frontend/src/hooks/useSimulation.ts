@@ -82,6 +82,14 @@ export interface UseSimulationReturn extends SimulationState {
   cancelSimulation: () => void;
   clearError: () => void;
   resetSimulation: () => void;
+  applySharedSimulationResult: (
+    result: SimulationResponse,
+    targetCircuit?: CircuitDocument,
+  ) => boolean;
+  applySharedSimulationFailure: (errorPayload: {
+    code: string;
+    message: string;
+  }) => void;
 }
 
 /**
@@ -581,6 +589,84 @@ export function useSimulation(
     setLastRunTimestamp(null);
   }, []);
 
+  const applySharedSimulationResult = useCallback(
+    (
+      simResponse: SimulationResponse,
+      targetCircuit?: CircuitDocument,
+    ): boolean => {
+      // 1. In-flight local run protection: never overwrite an actively calculating local run
+      if (isRunningRef.current) {
+        return false;
+      }
+
+      const effectiveCircuit = targetCircuit ?? circuitRef.current;
+
+      // 2. Check if solver failed
+      if (simResponse.status === "failed") {
+        const errMsg =
+          (typeof simResponse.error?.message === "string" &&
+            simResponse.error.message) ||
+          "Simulation solver failed";
+        const simError = new SimulationApiError({
+          message: errMsg,
+          code:
+            (typeof simResponse.error?.code === "string" &&
+              simResponse.error.code) ||
+            "SOLVER_ERROR",
+          statusCode: 422,
+          severity: "error",
+          details: Array.isArray(simResponse.error?.details)
+            ? (simResponse.error.details as any)
+            : [],
+        });
+        setStatus("error");
+        setError(simError);
+        setErrorMessage(simError.toUserMessage());
+        return false;
+      }
+
+      // 3. Parse measurement snapshot against current circuit
+      const parsedSnapshot = parseMeasurementSnapshot(
+        effectiveCircuit,
+        simResponse as unknown as RawSimulationResponse,
+      );
+
+      // If topology does not match current circuit, do not apply as active snapshot
+      if (!parsedSnapshot) {
+        return false;
+      }
+
+      // 4. Commit shared result
+      setLatestResult(simResponse);
+      setSnapshot(parsedSnapshot);
+      setStatus("success");
+      setError(null);
+      setErrorMessage(null);
+      setExecutionDurationMs(null);
+      setLastRunTimestamp(Date.now());
+
+      onSuccessRef.current?.(simResponse, parsedSnapshot);
+      return true;
+    },
+    [],
+  );
+
+  const applySharedSimulationFailure = useCallback(
+    (errorPayload: { code: string; message: string }): void => {
+      if (isRunningRef.current) return;
+      const simError = new SimulationApiError({
+        message: errorPayload.message || "Simulation failed",
+        code: errorPayload.code || "SOLVER_ERROR",
+        statusCode: 422,
+        severity: "error",
+      });
+      setStatus("error");
+      setError(simError);
+      setErrorMessage(simError.toUserMessage());
+    },
+    [],
+  );
+
   // Derived properties
   const preliminary = useMemo(
     () =>
@@ -605,8 +691,9 @@ export function useSimulation(
 
   const isStale = useMemo(() => {
     if (!snapshot) return false;
+    if (status === "error") return true;
     return !isMeasurementSnapshotCurrent(snapshot, circuit);
-  }, [snapshot, circuit]);
+  }, [snapshot, circuit, status]);
 
   return {
     status,
@@ -627,5 +714,7 @@ export function useSimulation(
     cancelSimulation,
     clearError,
     resetSimulation,
+    applySharedSimulationResult,
+    applySharedSimulationFailure,
   };
 }

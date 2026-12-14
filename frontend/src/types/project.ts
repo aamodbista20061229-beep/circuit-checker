@@ -18,11 +18,31 @@ export interface ProjectMetadata {
   description?: string | null;
 }
 
+export interface ProjectBackendSyncMetadata {
+  backendProjectId: string;
+  workspaceId: string;
+  backendRevision: number;
+  effectiveRole?: "owner" | "editor" | "viewer";
+  lastSyncedAt: string;
+  hasUnsyncedWork?: boolean;
+}
+
+export interface ArchivedProjectSummary {
+  archiveKey: string;
+  originalProjectId: string;
+  name: string;
+  archivedAt: string;
+  reason: "pre_remote_open" | "conflict_backup" | "user_manual" | "migration";
+  hasUnsyncedWork: boolean;
+}
+
 export interface ProjectDocument {
   schema_version: "1.0";
   project: ProjectMetadata;
   circuit: CircuitDocument;
   presentation: PresentationMetadata;
+  sync?: ProjectBackendSyncMetadata;
+  archiveMetadata?: ArchivedProjectSummary;
 }
 
 export function createEmptyProjectDocument(

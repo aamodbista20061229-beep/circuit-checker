@@ -12,6 +12,9 @@ import { Tooltip } from "../ui/Tooltip";
 import { LivingLogo } from "./LivingLogo";
 import { LayoutPresetsDropdown } from "./LayoutPresetsDropdown";
 import { LayoutPresetId } from "../../utils/workspacePreferences";
+import { UserAccountMenu } from "../auth/UserAccountMenu";
+import { CollaboratorAvatars } from "./CollaboratorAvatars";
+import type { RemoteCollaborator } from "../../services/collaborationWsService";
 
 export interface TopToolbarProps {
   analysisMode?: AnalysisMode;
@@ -39,13 +42,20 @@ export interface TopToolbarProps {
   onToggleSidebar?: () => void;
   activePreset?: LayoutPresetId | "custom";
   onSelectPreset?: (presetId: LayoutPresetId) => void;
-  smartAssistanceEnabled?: boolean;
-  onToggleSmartAssistance?: () => void;
   onOpenHelp?: () => void;
   onToggleResultsWindow?: () => void;
   hasResults?: boolean;
   onOpenWaveformStudio?: () => void;
   hasTransientResults?: boolean;
+  effectiveRole?: "owner" | "editor" | "viewer" | "local";
+  onOpenShareModal?: () => void;
+  onSessionReset?: () => void;
+  collaborators?: RemoteCollaborator[];
+  connectionStatus?: "disconnected" | "connecting" | "connected";
+  onOpenAuthModal?: (mode?: "login" | "register") => void;
+  onNavigateDashboard?: () => void;
+  onNavigateLanding?: () => void;
+  onOpenClaimModal?: () => void;
 }
 
 export const TopToolbar: React.FC<TopToolbarProps> = ({
@@ -58,11 +68,18 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   simulationDisabledReason,
   activePreset = "split_workspace",
   onSelectPreset,
-  smartAssistanceEnabled = true,
-  onToggleSmartAssistance,
   onOpenHelp,
   onOpenWaveformStudio,
   hasTransientResults = false,
+  effectiveRole = "local",
+  onOpenShareModal,
+  onSessionReset,
+  collaborators = [],
+  connectionStatus = "connected",
+  onOpenAuthModal,
+  onNavigateDashboard,
+  onNavigateLanding,
+  onOpenClaimModal,
 }) => {
   const { theme, toggleTheme } = useTheme();
   const [backendHealthy, setBackendHealthy] = useState<boolean | null>(null);
@@ -141,7 +158,12 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     >
       {/* Left: Branding & Core Placement */}
       <div className="flex items-center gap-2 min-w-0">
-        <div className="flex items-center gap-1.5 pr-2 border-r border-[var(--border-subtle)] shrink-0">
+        <button
+          type="button"
+          onClick={onNavigateLanding}
+          className="flex items-center gap-1.5 pr-2 border-r border-[var(--border-subtle)] shrink-0 hover:opacity-85 transition-opacity text-left cursor-pointer"
+          aria-label="Circuit Builder Home"
+        >
           <LivingLogo size={18} />
           <span className="text-[12px] font-semibold tracking-tight text-[var(--text-primary)]">
             Circuit Builder
@@ -164,7 +186,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 : "Checking backend status"
             }
           />
-        </div>
+        </button>
 
         {/* Quick Component Browser Trigger */}
         {onOpenComponentBrowser && (
@@ -266,39 +288,47 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           </Tooltip>
         )}
 
-        {/* Smart Assistance Toggle */}
-        {onToggleSmartAssistance && (
-          <Tooltip
-            content={`Smart Assistance: ${smartAssistanceEnabled ? "Enabled" : "Disabled"}`}
-            shortcut="Alt+S"
-            position="bottom"
-          >
+
+
+        {/* Collaborator Avatars */}
+        {collaborators.length > 0 && (
+          <CollaboratorAvatars
+            collaborators={collaborators}
+            connectionStatus={connectionStatus}
+          />
+        )}
+
+        {/* Share Project Button */}
+        {onOpenShareModal && (
+          <Tooltip content="Share project with collaborators" position="bottom">
             <button
               type="button"
-              onClick={onToggleSmartAssistance}
-              data-testid="smart-assistance-toggle"
-              aria-pressed={smartAssistanceEnabled}
-              aria-label={`Smart Assistance ${smartAssistanceEnabled ? "Enabled" : "Disabled"} (Alt+S)`}
-              className={`w-7 h-7 flex items-center justify-center rounded border transition-colors ${
-                smartAssistanceEnabled
-                  ? "border-[var(--accent-primary)]/50 bg-[var(--accent-muted)]/15 text-[var(--accent-primary)]"
-                  : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
-              }`}
+              onClick={onOpenShareModal}
+              data-testid="toolbar-share-btn"
+              className="h-7 px-2 flex items-center gap-1.5 rounded border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-canvas)] transition-colors"
+              aria-label="Share project"
             >
-              <svg
-                className="w-3.5 h-3.5"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="18" cy="5" r="3" />
+                <circle cx="6" cy="12" r="3" />
+                <circle cx="18" cy="19" r="3" />
+                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
               </svg>
+              <span>Share</span>
             </button>
           </Tooltip>
         )}
+
+        {/* User Account Menu & Guest Identity */}
+        <UserAccountMenu
+          effectiveRole={effectiveRole}
+          onOpenAuthModal={onOpenAuthModal}
+          onNavigateDashboard={onNavigateDashboard}
+          onNavigateEditor={() => {}}
+          onOpenClaimModal={onOpenClaimModal}
+          onSessionReset={onSessionReset}
+        />
 
         {/* Workspace Layout Presets */}
         {onSelectPreset && (

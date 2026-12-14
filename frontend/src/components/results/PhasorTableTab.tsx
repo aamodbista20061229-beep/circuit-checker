@@ -16,12 +16,14 @@ export interface PhasorTableTabProps {
   snapshot: MeasurementSnapshot | null;
   latestResult: SimulationResponse | null;
   circuit: CircuitDocument;
+  isStale?: boolean;
 }
 
 export const PhasorTableTab: React.FC<PhasorTableTabProps> = ({
   snapshot,
   latestResult,
   circuit,
+  isStale = false,
 }) => {
   const componentMap = useMemo(() => {
     const map = new Map<string, (typeof circuit.components)[0]>();
@@ -65,6 +67,30 @@ export const PhasorTableTab: React.FC<PhasorTableTabProps> = ({
       data-testid="phasor-table-tab"
       className="flex flex-col gap-2.5 p-2.5 h-full overflow-y-auto text-xs"
     >
+      {/* Stale Result Warning Banner */}
+      {isStale && (
+        <div
+          data-testid="stale-result-banner"
+          role="status"
+          className="flex items-center gap-2 px-3 py-1.5 rounded border bg-amber-500/10 border-amber-500/30 text-amber-300 shrink-0"
+        >
+          <svg
+            className="w-4 h-4 shrink-0 text-amber-400"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+          >
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+            <line x1="12" y1="9" x2="12" y2="13" />
+            <line x1="12" y1="17" x2="12.01" y2="17" />
+          </svg>
+          <span className="font-medium text-[11px]">
+            Circuit modified — phasor measurements reflect prior simulation run.
+          </span>
+        </div>
+      )}
+
       {/* AC Frequency Header */}
       <div className="flex items-center justify-between px-2.5 py-1.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10.5px]">
         <div className="flex items-center gap-4">

@@ -1,10 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { CircuitDocument } from "../../types/circuit";
 import type { UseSimulationReturn } from "../../hooks/useSimulation";
-import { discoverAvailableSignals, type SignalDefinition } from "../../utils/waveformSignalEngine";
+import {
+  discoverAvailableSignals,
+  type SignalDefinition,
+  type SmoothingConfig,
+  DEFAULT_SMOOTHING_CONFIG,
+} from "../../utils/waveformSignalEngine";
 import { SignalBrowser } from "./SignalBrowser";
 import { MultiPlotCanvas, type SubplotConfig } from "./MultiPlotCanvas";
 import { MeasurementsTable } from "./MeasurementsTable";
+import { SmoothingPopover } from "./SmoothingPopover";
 import { generateWaveformCsv, downloadCsvFile } from "../../utils/waveformExport";
 
 export interface WaveformStudioModalProps {
@@ -20,10 +26,12 @@ export const WaveformStudioModal: React.FC<WaveformStudioModalProps> = ({
   isOpen,
   onClose,
   isMinimized: isMinimizedProp = false,
+  onToggleMinimize,
   simulation,
   circuit,
 }) => {
-  const [smoothed, setSmoothed] = useState(false);
+  const [smoothingConfig, setSmoothingConfig] = useState<SmoothingConfig>(DEFAULT_SMOOTHING_CONFIG);
+  const [isSmoothingPopoverOpen, setIsSmoothingPopoverOpen] = useState(false);
   const isMinimized = isMinimizedProp;
 
   // Helper to compute horizontally centered and top-offset position
@@ -75,69 +83,19 @@ export const WaveformStudioModal: React.FC<WaveformStudioModalProps> = ({
   const [cursorA, setCursorA] = useState<number | null>(null);
   const [cursorB, setCursorB] = useState<number | null>(null);
 
-  // ESC hold-to-close timer and progress state (3 seconds = 3000ms)
-  const [escProgress, setEscProgress] = useState(0); // 0 to 1
-  const escTimerRef = useRef<number | null>(null);
-  const escStartRef = useRef<number | null>(null);
-
-  const startEscTimer = () => {
-    if (escTimerRef.current !== null) return;
-    escStartRef.current = Date.now();
-    setEscProgress(0);
-
-    const update = () => {
-      if (!escStartRef.current) return;
-      const elapsed = Date.now() - escStartRef.current;
-      const progress = Math.min(1, elapsed / 3000);
-      setEscProgress(progress);
-
-      if (progress >= 1) {
-        cancelEscTimer();
-        onClose();
-      } else {
-        escTimerRef.current = requestAnimationFrame(update);
-      }
-    };
-
-    escTimerRef.current = requestAnimationFrame(update);
-  };
-
-  const cancelEscTimer = () => {
-    if (escTimerRef.current !== null) {
-      cancelAnimationFrame(escTimerRef.current);
-      escTimerRef.current = null;
-    }
-    escStartRef.current = null;
-    setEscProgress(0);
-  };
-
-  // Keyboard Escape 3s hold listener
+  // Keyboard Escape listener
   useEffect(() => {
     if (!isOpen || isMinimized) return;
 
-    let isEscPressed = false;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !isEscPressed) {
-        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-        isEscPressed = true;
-        startEscTimer();
-      }
-    };
-
-    const handleKeyUp = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        isEscPressed = false;
-        cancelEscTimer();
+        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+        onClose();
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("keyup", handleKeyUp);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("keyup", handleKeyUp);
-      cancelEscTimer();
-    };
+    return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, isMinimized, onClose]);
 
   // Extract switch event markers
@@ -162,8 +120,8 @@ export const WaveformStudioModal: React.FC<WaveformStudioModalProps> = ({
 
   // Discover all signals
   const allSignals = useMemo(() => {
-    return discoverAvailableSignals(circuit, simulation.snapshot, eventTimes, smoothed);
-  }, [circuit, simulation.snapshot, eventTimes, smoothed]);
+    return discoverAvailableSignals(circuit, simulation.snapshot, eventTimes, smoothingConfig);
+  }, [circuit, simulation.snapshot, eventTimes, smoothingConfig]);
 
   const timePoints = useMemo(() => {
     if (!simulation.snapshot || simulation.snapshot.mode !== "transient") return [];
@@ -174,13 +132,13 @@ export const WaveformStudioModal: React.FC<WaveformStudioModalProps> = ({
 
   // Seed default signals if plots are empty
   useEffect(() => {
-    if (allSignals.length > 0 && plots[0].signalIds.length === 0 && plots[1]?.signalIds.length === 0) {
+    if (allSignals.length > 0 && plots[0].signalIds.length === 0 && (plots[1]?.signalIds.length ?? 0) === 0) {
       const vSigs = allSignals.filter((s) => s.kind === "voltage").slice(0, 2).map((s) => s.id);
       const iSigs = allSignals.filter((s) => s.kind === "current").slice(0, 2).map((s) => s.id);
 
       setPlots([
-        { id: "p1", title: "Plot 1: Voltages", signalIds: vSigs },
-        { id: "p2", title: "Plot 2: Currents", signalIds: iSigs },
+        { id: "p1", title: "Plot 1: Voltages (V)", signalIds: vSigs },
+        { id: "p2", title: "Plot 2: Currents (A)", signalIds: iSigs },
       ]);
     }
   }, [allSignals]);
@@ -295,7 +253,36 @@ export const WaveformStudioModal: React.FC<WaveformStudioModalProps> = ({
     window.addEventListener("mouseup", handleMouseUp);
   };
 
-  if (!isOpen || isMinimized) return null;
+  if (!isOpen) return null;
+
+  if (isMinimized) {
+    return (
+      <div
+        className="fixed bottom-4 right-4 z-50 flex items-center gap-2.5 px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-lg backdrop-blur-md cursor-pointer hover:border-[var(--accent-primary)] transition-all select-none"
+        onClick={onToggleMinimize}
+        data-testid="waveform-studio-minimized-pill"
+        title="Click to restore Waveform Studio"
+      >
+        <div className="w-2 h-2 rounded-full bg-[var(--accent-primary)] animate-pulse" />
+        <span className="font-semibold text-xs tracking-tight">Waveform Studio</span>
+        <span className="text-[10px] px-1.5 py-0.2 rounded font-mono bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)]">
+          {plots.length} {plots.length === 1 ? "Plot" : "Plots"}
+        </span>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onClose();
+          }}
+          className="ml-1 text-[var(--text-muted)] hover:text-red-400 p-0.5 rounded transition-colors text-xs"
+          title="Close Waveform Studio"
+          aria-label="Close"
+        >
+          ✕
+        </button>
+      </div>
+    );
+  }
 
   const activeSignalMap = new Map<string, SignalDefinition>();
   for (const s of allSignals) activeSignalMap.set(s.id, s);
@@ -352,18 +339,20 @@ export const WaveformStudioModal: React.FC<WaveformStudioModalProps> = ({
           className="flex items-center gap-2"
           onMouseDown={(e) => e.stopPropagation()}
         >
-          {/* Smoothing Toggle */}
+          {/* Smoothing Configuration Button */}
           <button
             type="button"
-            onClick={() => setSmoothed((prev) => !prev)}
-            className={`px-2 py-1 rounded text-[11px] font-medium border transition-colors ${
-              smoothed
+            onClick={() => setIsSmoothingPopoverOpen(true)}
+            className={`px-2 py-1 rounded text-[11px] font-medium border transition-colors flex items-center gap-1.5 ${
+              smoothingConfig.enabled
                 ? "bg-[var(--accent-muted)] text-[var(--accent-primary)] border-[var(--accent-primary)]/40 font-semibold"
                 : "bg-[var(--bg-elevated)] text-[var(--text-muted)] border-[var(--border-subtle)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
             }`}
-            title="Toggle Moving Average Smoothing (preserves raw simulation samples)"
+            title="Configure Display Smoothing (preserves raw simulation samples for measurements)"
+            data-testid="waveform-studio-smoothing-btn"
           >
-            Smooth: {smoothed ? "ON" : "OFF"}
+            <span>Smooth: {smoothingConfig.enabled ? "ON" : "OFF"}</span>
+            <span className="text-[9px] opacity-70">▾</span>
           </button>
 
           {/* Add Subplot */}
@@ -389,52 +378,36 @@ export const WaveformStudioModal: React.FC<WaveformStudioModalProps> = ({
 
           <div className="w-[1px] h-4 bg-[var(--border-subtle)] mx-0.5" />
 
-          {/* ESC 3-Second Hold to Close Button */}
-          <button
-            type="button"
-            onPointerDown={startEscTimer}
-            onPointerUp={cancelEscTimer}
-            onPointerLeave={cancelEscTimer}
-            className="relative flex items-center justify-center px-2 py-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all select-none overflow-hidden group"
-            title="Hold ESC button (or hold Escape key) for 3 seconds to close Waveform Studio"
-            aria-label="Hold ESC for 3 seconds to close"
-            data-testid="esc-hold-close-btn"
-          >
-            {/* Circular / fill progress bar overlay */}
-            <div
-              className="absolute left-0 top-0 bottom-0 bg-red-500/20 transition-all pointer-events-none"
-              style={{ width: `${Math.round(escProgress * 100)}%` }}
-            />
-
-            <div className="relative flex items-center gap-1.5 text-[10px] font-mono font-bold tracking-wider">
-              {/* Radial countdown ring */}
-              <svg className="w-3.5 h-3.5 -rotate-90 text-[var(--text-muted)]" viewBox="0 0 24 24">
-                <circle
-                  cx="12"
-                  cy="12"
-                  r="9"
-                  stroke="currentColor"
-                  strokeWidth="2.5"
-                  fill="none"
-                  opacity="0.3"
-                />
-                <circle
-                  cx="12"
-                  cy="12"
-                  r="9"
-                  stroke="#ef4444"
-                  strokeWidth="2.5"
-                  fill="none"
-                  strokeDasharray="56.54"
-                  strokeDashoffset={56.54 * (1 - escProgress)}
-                  strokeLinecap="round"
-                />
+          {/* Window Actions: Only Minimize and Close per Section 13 */}
+          <div className="flex items-center gap-1">
+            {onToggleMinimize && (
+              <button
+                type="button"
+                onClick={onToggleMinimize}
+                className="w-7 h-7 flex items-center justify-center rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
+                title="Minimize Waveform Studio"
+                data-testid="waveform-studio-minimize-btn"
+                aria-label="Minimize"
+              >
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-7 h-7 flex items-center justify-center rounded text-[var(--text-muted)] hover:text-red-400 hover:bg-red-500/10 transition-colors"
+              title="Close Waveform Studio"
+              data-testid="waveform-studio-close-btn"
+              aria-label="Close"
+            >
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
               </svg>
-              <span className={escProgress > 0 ? "text-red-400 font-semibold" : ""}>
-                {escProgress > 0 ? `${(3 - escProgress * 3).toFixed(1)}s` : "ESC"}
-              </span>
-            </div>
-          </button>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -446,6 +419,8 @@ export const WaveformStudioModal: React.FC<WaveformStudioModalProps> = ({
             signals={allSignals}
             activeSignalIdsByPlot={activeSignalsByPlot}
             activePlotId={activePlotId}
+            plots={plots}
+            onSelectPlot={setActivePlotId}
             onToggleSignalInPlot={handleToggleSignalInPlot}
             className="w-64 shrink-0"
           />
@@ -474,6 +449,7 @@ export const WaveformStudioModal: React.FC<WaveformStudioModalProps> = ({
           timePoints={timePoints}
           cursorA={cursorA}
           cursorB={cursorB}
+          eventTimes={eventTimes}
           className="shrink-0"
         />
 
@@ -490,6 +466,14 @@ export const WaveformStudioModal: React.FC<WaveformStudioModalProps> = ({
           </svg>
         </div>
       </div>
+
+      {/* Smoothing Configuration Modal Popover */}
+      <SmoothingPopover
+        isOpen={isSmoothingPopoverOpen}
+        onClose={() => setIsSmoothingPopoverOpen(false)}
+        config={smoothingConfig}
+        onChangeConfig={setSmoothingConfig}
+      />
     </div>
   );
 };

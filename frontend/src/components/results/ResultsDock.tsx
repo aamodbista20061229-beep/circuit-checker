@@ -22,6 +22,7 @@ export interface ResultsDockProps {
   onToggleCollapse?: () => void;
   dockHeight?: number;
   dockWidth?: number;
+  onSelectComponent?: (id: string) => void;
 }
 
 export const ResultsDock: React.FC<ResultsDockProps> = ({
@@ -33,6 +34,7 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
   onToggleCollapse,
   dockHeight = 300,
   dockWidth = 380,
+  onSelectComponent,
 }) => {
   const [internalCollapsed, setInternalCollapsed] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<ResultsTabId>("overview");
@@ -67,6 +69,16 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
       }
     }
   }, [simulation.status, simulation.snapshot?.runId]);
+
+  // Auto-expand and switch to diagnostics on simulation or validation error
+  useEffect(() => {
+    if (simulation.status === "error") {
+      if (isCollapsed) {
+        handleToggleCollapse();
+      }
+      setActiveTab("diagnostics");
+    }
+  }, [simulation.status, simulation.error]);
 
   const diagnosticsCount =
     (simulation.validation?.diagnostics?.length ?? 0) +
@@ -257,7 +269,12 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
               className="flex items-center gap-1.5 text-rose-400 font-medium text-[11px]"
             >
               <span className="w-2 h-2 rounded-full bg-rose-400" />
-              <span>Simulation Error</span>
+              <span>
+                {simulation.error?.code === "CIRCUIT_VALIDATION_ERROR" ||
+                simulation.validation?.diagnostics?.some((d) => d.severity === "error")
+                  ? "Validation Error"
+                  : "Simulation Error"}
+              </span>
               {diagnosticsCount > 0 && (
                 <span
                   data-testid="dock-header-diagnostics-badge"
@@ -268,7 +285,15 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
                 </span>
               )}
             </div>
-          ) : hasResults ? (
+          ) : simulation.isStale && hasResults ? (
+            <div
+              data-testid="results-dock-stale-badge"
+              className="flex items-center gap-1.5 text-amber-400 font-medium text-[11px]"
+            >
+              <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+              <span>Stale Results (Circuit Modified)</span>
+            </div>
+          ) : hasResults && simulation.status === "success" ? (
             <div className="flex items-center gap-1.5 text-emerald-400 font-medium text-[11px]">
               <span className="w-2 h-2 rounded-full bg-emerald-400" />
               <span>Ready ({simulation.executionDurationMs?.toFixed(1) ?? "0"} ms)</span>
@@ -380,6 +405,7 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
               <ResultsTableTab
                 snapshot={simulation.snapshot}
                 circuit={circuit}
+                isStale={simulation.isStale}
               />
             )}
 
@@ -388,6 +414,7 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
                 snapshot={simulation.snapshot}
                 latestResult={simulation.latestResult}
                 circuit={circuit}
+                isStale={simulation.isStale}
               />
             )}
 
@@ -396,6 +423,7 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
                 diagnostics={simulation.validation?.diagnostics}
                 error={simulation.error}
                 verification={simulation.latestResult?.verification}
+                onSelectComponent={onSelectComponent}
               />
             )}
           </div>

@@ -1,5 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { normalizeProjectDocument } from "../projectStorage";
+import { describe, expect, it, beforeEach } from "vitest";
+import {
+  normalizeProjectDocument,
+  archiveCurrentProject,
+  listArchivedProjects,
+  restoreArchivedProject,
+  deleteArchivedProject,
+  pruneArchivedProjects,
+} from "../projectStorage";
 import { createEmptyCircuitDocument } from "../circuitAdapter";
 import type { CircuitDocument } from "../../types/circuit";
 import type { ProjectDocument } from "../../types/project";
@@ -81,6 +88,45 @@ describe("projectStorage - normalizeProjectDocument", () => {
     expect(result.presentation.groups[0].memberIds).toEqual(["r1", "c1", "w1"]);
   });
 
+  it("preserves valid sync and archive metadata", () => {
+    const validProject: ProjectDocument = {
+      schema_version: "1.0",
+      project: {
+        id: "proj_sync_test",
+        name: "Synced Circuit",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      },
+      circuit: fallback,
+      presentation: { groups: [] },
+      sync: {
+        backendProjectId: "remote_123",
+        workspaceId: "ws_456",
+        backendRevision: 3,
+        effectiveRole: "editor",
+        lastSyncedAt: "2026-01-02T00:00:00.000Z",
+        hasUnsyncedWork: true,
+      },
+      archiveMetadata: {
+        archiveKey: "archived_proj_sync_test_12345",
+        originalProjectId: "proj_sync_test",
+        name: "Synced Circuit",
+        archivedAt: "2026-01-02T00:00:00.000Z",
+        reason: "pre_remote_open",
+        hasUnsyncedWork: true,
+      },
+    };
+
+    const result = normalizeProjectDocument(validProject, fallback);
+    expect(result.sync).toBeDefined();
+    expect(result.sync?.backendProjectId).toBe("remote_123");
+    expect(result.sync?.effectiveRole).toBe("editor");
+    expect(result.sync?.hasUnsyncedWork).toBe(true);
+
+    expect(result.archiveMetadata).toBeDefined();
+    expect(result.archiveMetadata?.reason).toBe("pre_remote_open");
+  });
+
   it("filters out invalid or malformed groups in presentation metadata", () => {
     const raw = {
       schema_version: "1.0",
@@ -99,5 +145,187 @@ describe("projectStorage - normalizeProjectDocument", () => {
     const result = normalizeProjectDocument(raw, fallback);
     expect(result.presentation.groups).toHaveLength(1);
     expect(result.presentation.groups[0].id).toBe("g1");
+  });
+});
+
+describe("projectStorage - IndexedDB archival operations", () => {
+  const fallback = createEmptyCircuitDocument();
+  let fakeStore: Map<string, unknown>;
+
+  beforeEach(() => {
+    fakeStore = new Map();
+
+    // Mock indexedDB
+    const fakeDb = {
+      transaction: (_storeNames: unknown, mode: string) => {
+        const tx = {
+          mode,
+          oncomplete: null as (() => void) | null,
+          onerror: null as ((err: unknown) => void) | null,
+          onabort: null as (() => void) | null,
+          objectStore: () => ({
+            put: (val: unknown, key: string) => {
+              fakeStore.set(key, JSON.parse(JSON.stringify(val)));
+              setTimeout(() => {
+                if (tx.oncomplete) tx.oncomplete();
+              }, 0);
+            },
+            get: (key: string) => {
+              const req = {
+                result: fakeStore.get(key),
+                onsuccess: null as (() => void) | null,
+                onerror: null as (() => void) | null,
+              };
+              setTimeout(() => {
+                if (req.onsuccess) req.onsuccess();
+              }, 0);
+              return req;
+            },
+            delete: (key: string) => {
+              fakeStore.delete(key);
+              setTimeout(() => {
+                if (tx.oncomplete) tx.oncomplete();
+              }, 0);
+            },
+            openCursor: () => {
+              const keys = Array.from(fakeStore.keys());
+              let idx = 0;
+              const req = {
+                result: null as any,
+                onsuccess: null as ((ev: any) => void) | null,
+                onerror: null as (() => void) | null,
+              };
+
+              const advance = () => {
+                if (idx < keys.length) {
+                  const k = keys[idx++];
+                  req.result = {
+                    key: k,
+                    value: fakeStore.get(k),
+                    continue: () => advance(),
+                  };
+                } else {
+                  req.result = null;
+                }
+                if (req.onsuccess) {
+                  req.onsuccess({ target: req });
+                }
+              };
+
+              setTimeout(advance, 0);
+              return req;
+            },
+          }),
+        };
+        return tx;
+      },
+    };
+
+    const mockOpenReq = {
+      result: fakeDb,
+      onsuccess: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+      onupgradeneeded: null as ((ev: any) => void) | null,
+    };
+
+    (globalThis as any).window = (globalThis as any).window || {};
+    (globalThis as any).window.indexedDB = {
+      open: () => {
+        setTimeout(() => {
+          if (mockOpenReq.onsuccess) mockOpenReq.onsuccess();
+        }, 0);
+        return mockOpenReq;
+      },
+    };
+  });
+
+  it("archives project and stores collision-resistant archive record", async () => {
+    const doc: ProjectDocument = {
+      schema_version: "1.0",
+      project: {
+        id: "proj_local_1",
+        name: "My Local Circuit",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+      circuit: fallback,
+      presentation: { groups: [] },
+    };
+
+    const archiveKey = await archiveCurrentProject(doc, "pre_remote_open");
+    expect(archiveKey).toMatch(/^archived_proj_local_1_\d+_[a-zA-Z0-9]+$/);
+
+    const stored = fakeStore.get(archiveKey) as ProjectDocument;
+    expect(stored).toBeDefined();
+    expect(stored.archiveMetadata?.reason).toBe("pre_remote_open");
+    expect(stored.archiveMetadata?.hasUnsyncedWork).toBe(true);
+
+    const archives = await listArchivedProjects();
+    expect(archives).toHaveLength(1);
+    expect(archives[0].archiveKey).toBe(archiveKey);
+    expect(archives[0].hasUnsyncedWork).toBe(true);
+
+    const restored = await restoreArchivedProject(archiveKey, fallback);
+    expect(restored).not.toBeNull();
+    expect(restored?.project.name).toBe("My Local Circuit");
+  });
+
+  it("prunes old archives but NEVER prunes archives with hasUnsyncedWork: true", async () => {
+    // Add 5 synced archives and 2 unsynced archives
+    for (let i = 0; i < 5; i++) {
+      const syncedDoc: ProjectDocument = {
+        schema_version: "1.0",
+        project: { id: `proj_synced_${i}`, name: `Synced ${i}`, createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+        circuit: fallback,
+        presentation: { groups: [] },
+        sync: {
+          backendProjectId: `b_${i}`,
+          workspaceId: "w",
+          backendRevision: 1,
+          lastSyncedAt: "2026-01-01",
+          hasUnsyncedWork: false,
+        },
+      };
+      await archiveCurrentProject(syncedDoc, "user_manual");
+    }
+
+    const unsyncedDoc: ProjectDocument = {
+      schema_version: "1.0",
+      project: { id: "proj_unsynced", name: "Unsynced precious circuit", createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+      circuit: fallback,
+      presentation: { groups: [] },
+      sync: {
+        backendProjectId: "b_unsynced",
+        workspaceId: "w",
+        backendRevision: 1,
+        lastSyncedAt: "2026-01-01",
+        hasUnsyncedWork: true, // MUST NOT BE PRUNED
+      },
+    };
+    const preciousKey = await archiveCurrentProject(unsyncedDoc, "conflict_backup");
+
+    // Prune keeping max 2 prunable archives
+    const deletedCount = await pruneArchivedProjects(2);
+    expect(deletedCount).toBe(3); // 5 - 2 = 3 deleted
+
+    // Verify the unsynced project is still intact
+    const restoredPrecious = await restoreArchivedProject(preciousKey, fallback);
+    expect(restoredPrecious).not.toBeNull();
+    expect(restoredPrecious?.project.name).toBe("Unsynced precious circuit");
+  });
+
+  it("deleteArchivedProject deletes record from store", async () => {
+    const doc: ProjectDocument = {
+      schema_version: "1.0",
+      project: { id: "p_del", name: "To Delete", createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+      circuit: fallback,
+      presentation: { groups: [] },
+    };
+    const key = await archiveCurrentProject(doc, "user_manual");
+    const archivesBefore = await listArchivedProjects();
+    expect(archivesBefore.some((a) => a.archiveKey === key)).toBe(true);
+    await deleteArchivedProject(key);
+    const archivesAfter = await listArchivedProjects();
+    expect(archivesAfter.some((a) => a.archiveKey === key)).toBe(false);
   });
 });

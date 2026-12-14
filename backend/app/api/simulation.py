@@ -7,10 +7,15 @@ import uuid
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.api.projects import get_owned_project
+from app.api.projects import (
+    get_owned_project,
+    require_project_editor,
+    require_project_viewer,
+)
 from app.api.workspaces import require_workspace
+from app.core.auth import RoleName
 from app.core.exceptions import AppError
-from app.db.models import ProjectRevision, SimulationRun, Workspace
+from app.db.models import Project, ProjectRevision, SimulationRun, Workspace
 from app.db.session import get_db
 from app.engine import SingularCircuitError
 from app.schemas.api import (
@@ -21,6 +26,7 @@ from app.schemas.api import (
     ValidationResponse,
 )
 from app.schemas.circuit import AnalysisMode, CircuitDocument
+from app.services.simulation_orchestrator import execute_project_simulation
 from app.services.simulation_service import run_simulation, validate_circuit_document
 
 simulation_router = APIRouter(tags=["simulation"])
@@ -102,23 +108,22 @@ def simulate_ad_hoc_circuit(payload: SimulateCircuitRequest) -> SimulationRespon
 @simulation_router.post("/projects/{project_id}/validate", response_model=ValidationResponse)
 def validate_project_circuit(
     project_id: str,
-    workspace: Workspace = Depends(require_workspace),
-    db: Session = Depends(get_db),
+    auth_tuple: tuple[RoleName, Project] = Depends(require_project_viewer),
 ) -> ValidationResponse:
-    project = get_owned_project(project_id, workspace, db)
+    _, project = auth_tuple
     circuit = CircuitDocument.model_validate_json(project.circuit_json)
     return validate_circuit_document(circuit)
 
 
 @simulation_router.post("/projects/{project_id}/simulate", response_model=SimulationResponse)
-def simulate_project(
+async def simulate_project(
     project_id: str,
     payload: SimulateRequest,
-    workspace: Workspace = Depends(require_workspace),
+    auth_tuple: tuple[RoleName, Project] = Depends(require_project_editor),
     db: Session = Depends(get_db),
 ) -> SimulationResponse:
-    """Run synchronous DC/AC/Transient simulation on a project revision."""
-    project = get_owned_project(project_id, workspace, db)
+    """Run synchronous DC/AC/Transient simulation on a project revision. Requires Editor."""
+    role, project = auth_tuple
     target_rev = payload.revision if payload.revision is not None else project.current_revision
 
     rev_row = (
@@ -137,59 +142,41 @@ def simulate_project(
         )
 
     circuit = CircuitDocument.model_validate_json(rev_row.circuit_json)
-    effective_mode = (
-        payload.analysis_override.mode
-        if payload.analysis_override is not None
-        else circuit.analysis.mode
+    started_by = {"role": role}
+
+    return await execute_project_simulation(
+        project=project,
+        target_rev=target_rev,
+        circuit=circuit,
+        payload=payload,
+        started_by=started_by,
     )
-    now = datetime.now(timezone.utc)
 
-    try:
-        mode, result_dict, ver_dict = run_simulation(
-            circuit,
-            analysis_override=payload.analysis_override,
-            verify_with_ngspice=payload.verify_with_ngspice,
-        )
-        run = SimulationRun(
-            project_id=project.id,
-            revision=target_rev,
-            mode=mode.value,
-            status="completed",
-            result_json=json.dumps(result_dict),
-            error_json=None,
-            verification_json=json.dumps(ver_dict) if ver_dict is not None else None,
-            created_at=now,
-        )
-        db.add(run)
-        db.commit()
-        db.refresh(run)
-        return _to_simulation_response(run)
 
-    except (SingularCircuitError, ValueError) as exc:
-        err_code = (
-            "SINGULAR_CIRCUIT"
-            if isinstance(exc, SingularCircuitError)
-            else "SIMULATION_VALIDATION_ERROR"
-        )
-        err_payload = {"code": err_code, "message": str(exc)}
-        run = SimulationRun(
-            project_id=project.id,
-            revision=target_rev,
-            mode=effective_mode.value,
-            status="failed",
-            result_json=None,
-            error_json=json.dumps(err_payload),
-            verification_json=None,
-            created_at=now,
-        )
-        db.add(run)
-        db.commit()
-        db.refresh(run)
+@simulation_router.get(
+    "/projects/{project_id}/simulations/latest",
+    response_model=SimulationResponse,
+)
+def get_latest_simulation_run(
+    project_id: str,
+    auth_tuple: tuple[RoleName, Project] = Depends(require_project_viewer),
+    db: Session = Depends(get_db),
+) -> SimulationResponse:
+    """Get the most recent simulation run for a project. Requires Viewer."""
+    _, project = auth_tuple
+    run = (
+        db.query(SimulationRun)
+        .filter(SimulationRun.project_id == project.id)
+        .order_by(SimulationRun.created_at.desc())
+        .first()
+    )
+    if run is None:
         raise AppError(
-            status_code=422,
-            code=err_code,
-            message=f"{exc} (run_id={run.id})",
-        ) from exc
+            status_code=404,
+            code="SIMULATION_RUN_NOT_FOUND",
+            message=f"No simulation runs found for project '{project_id}'.",
+        )
+    return _to_simulation_response(run)
 
 
 @simulation_router.get(
@@ -199,10 +186,10 @@ def simulate_project(
 def get_simulation_run(
     project_id: str,
     run_id: str,
-    workspace: Workspace = Depends(require_workspace),
+    auth_tuple: tuple[RoleName, Project] = Depends(require_project_viewer),
     db: Session = Depends(get_db),
 ) -> SimulationResponse:
-    project = get_owned_project(project_id, workspace, db)
+    _, project = auth_tuple
     run = (
         db.query(SimulationRun)
         .filter(
