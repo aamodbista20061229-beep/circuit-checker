@@ -92,6 +92,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except Exception as exc:
             app_logger.critical("Failed to acquire single-process database lock: %s", exc)
             raise
+
+    # Mark any interrupted agent tasks as failed on server restart
+    try:
+        from app.db.models import AgentTask
+        from app.db.session import get_session_factory
+        factory = get_session_factory()
+        with factory() as db:
+            db.query(AgentTask).filter(AgentTask.status.in_(["planning", "executing"])).update(
+                {"status": "failed", "error_code": "SERVER_RESTARTED", "error_message": "Server restarted while task was in progress"},
+                synchronize_session=False,
+            )
+            db.commit()
+    except Exception as exc:
+        app_logger.warning("Could not reset interrupted agent tasks: %s", exc)
+
     try:
         yield
     finally:

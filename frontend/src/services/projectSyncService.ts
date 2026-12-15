@@ -10,6 +10,7 @@ import {
   saveActiveProject,
   loadActiveProject,
   archiveCurrentProject,
+  shouldArchiveBeforeReplacement,
 } from "../utils/projectStorage";
 import { saveDraftBackup } from "../utils/localDraftStorage";
 import {
@@ -359,20 +360,13 @@ export async function openRemoteProject(
   fallbackCircuit: CircuitDocument
 ): Promise<ProjectDocument> {
   const currentActive = await loadActiveProject(fallbackCircuit);
-  if (currentActive) {
-    // Only archive if there is content or unsynced work
-    const hasContent =
-      (currentActive.circuit.components && currentActive.circuit.components.length > 0) ||
-      (currentActive.circuit.connections && currentActive.circuit.connections.length > 0);
-
-    if (hasContent) {
-      try {
-        await archiveCurrentProject(currentActive, "pre_remote_open");
-      } catch (err) {
-        throw new Error(
-          `Failed to safely archive active project before opening remote project: ${(err as Error).message}. Remote project open aborted.`
-        );
-      }
+  if (currentActive && shouldArchiveBeforeReplacement(currentActive, projectId)) {
+    try {
+      await archiveCurrentProject(currentActive, "pre_remote_open");
+    } catch (err) {
+      throw new Error(
+        `Failed to safely archive active project before opening remote project: ${(err as Error).message}. Remote project open aborted.`
+      );
     }
   }
 

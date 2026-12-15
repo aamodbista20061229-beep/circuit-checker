@@ -6,3 +6,4 @@ export * from "./client";
 export * from "./sessionsApi";
 export * from "./invitationsApi";
 export * from "./projectsApi";
+export * from "./agentApi";

@@ -388,5 +388,64 @@ describe("projectSyncService", () => {
       expect(loaded.sync?.backendRevision).toBe(2);
       expect(projectStorage.saveActiveProject).toHaveBeenCalledWith(loaded);
     });
+
+    it("does NOT archive active project if it is already safely synchronized with backend", async () => {
+      const syncedActiveDoc: ProjectDocument = {
+        ...baseDoc,
+        sync: {
+          backendProjectId: "previously_opened_remote",
+          workspaceId: "ws_prev",
+          backendRevision: 3,
+          lastSyncedAt: "2026-01-01T00:00:00.000Z",
+          hasUnsyncedWork: false,
+        },
+      };
+      vi.spyOn(projectStorage, "loadActiveProject").mockResolvedValue(syncedActiveDoc);
+      vi.spyOn(projectsApi, "getProject").mockResolvedValue({
+        id: "new_remote_id",
+        workspace_id: "ws_new",
+        name: "New Remote",
+        description: "Opened",
+        current_revision: 1,
+        circuit: fallbackCircuit,
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-01T00:00:00.000Z",
+      });
+
+      await openRemoteProject("new_remote_id", fallbackCircuit);
+
+      // Should not archive safely synced document unnecessarily
+      expect(projectStorage.archiveCurrentProject).not.toHaveBeenCalled();
+      expect(projectStorage.saveActiveProject).toHaveBeenCalled();
+    });
+
+    it("does NOT archive active project when reopening the same project", async () => {
+      const sameActiveDoc: ProjectDocument = {
+        ...baseDoc,
+        sync: {
+          backendProjectId: "same_remote_id",
+          workspaceId: "ws_same",
+          backendRevision: 1,
+          lastSyncedAt: "2026-01-01T00:00:00.000Z",
+          hasUnsyncedWork: true,
+        },
+      };
+      vi.spyOn(projectStorage, "loadActiveProject").mockResolvedValue(sameActiveDoc);
+      vi.spyOn(projectsApi, "getProject").mockResolvedValue({
+        id: "same_remote_id",
+        workspace_id: "ws_same",
+        name: "Same Remote",
+        description: "Refreshed",
+        current_revision: 2,
+        circuit: fallbackCircuit,
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-02T00:00:00.000Z",
+      });
+
+      await openRemoteProject("same_remote_id", fallbackCircuit);
+
+      // Reopening same project does not archive
+      expect(projectStorage.archiveCurrentProject).not.toHaveBeenCalled();
+    });
   });
 });

@@ -114,3 +114,17 @@ def test_get_settings_caches_and_clears(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setenv("APP_ENV", "development")
     third = get_settings()
     assert third.app_env == "development"
+
+
+def test_gemini_model_configuration_defaults_and_env_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = Settings(_env_file=None)
+    assert settings.gemini_model == "gemini-3.8-flash"
+    assert settings.gemini_fallback_model == "gemini-3.5-flash-lite"
+
+    monkeypatch.setenv("GEMINI_MODEL", "custom-model-id")
+    monkeypatch.setenv("GEMINI_FALLBACK_MODEL", "custom-fallback-id")
+    custom_settings = Settings(_env_file=None)
+    assert custom_settings.gemini_model == "custom-model-id"
+    assert custom_settings.gemini_fallback_model == "custom-fallback-id"

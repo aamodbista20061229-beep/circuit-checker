@@ -335,6 +335,13 @@ def list_projects(
             wm.workspace_id
             for wm in db.query(WorkspaceMember.workspace_id).filter_by(session_id=session.id).all()
         ]
+        guest_owned_workspaces = [
+            w.id
+            for w in db.query(Workspace.id)
+            .filter(Workspace.owner_type == "guest", Workspace.owner_id == session.id)
+            .all()
+        ]
+        user_ws_ids = list(set(user_ws_ids + guest_owned_workspaces))
         if session.user_id:
             user_owned_workspaces = [
                 w.id
@@ -348,6 +355,21 @@ def list_projects(
             pm.project_id
             for pm in db.query(ProjectMember.project_id).filter_by(session_id=session.id).all()
         ]
+        if session.user_id:
+            user_session_ids = [
+                s[0]
+                for s in db.query(SessionModel.id)
+                .filter(SessionModel.user_id == session.user_id)
+                .all()
+            ]
+            if user_session_ids:
+                other_proj_ids = [
+                    pm.project_id
+                    for pm in db.query(ProjectMember.project_id)
+                    .filter(ProjectMember.session_id.in_(user_session_ids))
+                    .all()
+                ]
+                user_proj_ids = list(set(user_proj_ids + other_proj_ids))
 
         conditions = []
         if user_ws_ids:
@@ -456,7 +478,9 @@ def claim_guest_projects(
             message="The provided guest session is invalid or revoked.",
         )
 
-    claimed = _transfer_guest_projects_internal(guest_session, user, target_ws, db)
+    claimed = _transfer_guest_projects_internal(
+        guest_session, user, target_ws, db, target_session=current_session
+    )
     db.commit()
 
     return ClaimProjectsResponse(

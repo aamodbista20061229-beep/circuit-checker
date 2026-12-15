@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.core.auth import (
+    ROLE_HIERARCHY,
     SESSION_INITIAL_DAYS,
     generate_secure_token,
     get_current_session,
@@ -20,6 +21,7 @@ from app.core.auth import (
 from app.core.exceptions import AppError
 from app.db.models import (
     Project,
+    ProjectMember,
     SessionModel,
     User,
     Workspace,
@@ -46,11 +48,22 @@ def _transfer_guest_projects_internal(
     user: User,
     target_workspace: Workspace,
     db: Session,
+    target_session: SessionModel | None = None,
 ) -> list[ClaimedProjectSummary]:
     """
-    Safely and transactionally transfer all projects from guest workspace to user workspace.
+    Safely and transactionally transfer all projects from guest workspace to user workspace,
+    and preserve valid external project/workspace collaborator memberships for the user.
     Resolves name collisions, links guest session to user, and marks guest session revoked.
     """
+    # If target_session not provided, resolve user's most recent active session
+    if target_session is None:
+        target_session = (
+            db.query(SessionModel)
+            .filter(SessionModel.user_id == user.id, SessionModel.is_revoked == False)
+            .order_by(SessionModel.created_at.desc())
+            .first()
+        )
+
     # Find all guest workspaces owned by this guest session
     guest_workspaces = (
         db.query(Workspace)
@@ -72,17 +85,13 @@ def _transfer_guest_projects_internal(
             if ws and ws.owner_type == "guest":
                 guest_ws_ids.append(ws.id)
 
-    if not guest_ws_ids:
-        # Mark guest session claimed/retired even if 0 projects
-        guest_session.user_id = user.id
-        guest_session.is_revoked = True
-        return []
-
     # Fetch all projects in those guest workspaces
     projects = (
         db.query(Project)
         .filter(Project.workspace_id.in_(guest_ws_ids))
         .all()
+        if guest_ws_ids
+        else []
     )
 
     # Existing project names in user's target workspace
@@ -117,6 +126,78 @@ def _transfer_guest_projects_internal(
                 revision=project.current_revision,
             )
         )
+
+    # --- GAP-17-02: Preserve guest collaborator memberships in external projects ---
+    guest_project_memberships = (
+        db.query(ProjectMember)
+        .filter(ProjectMember.session_id == guest_session.id)
+        .all()
+    )
+    for g_pm in guest_project_memberships:
+        proj = db.query(Project).filter(Project.id == g_pm.project_id).one_or_none()
+        if not proj:
+            db.delete(g_pm)
+            continue
+
+        # If project belonged to the guest's own workspace or target workspace,
+        # user already has owner rights via workspace ownership.
+        if proj.workspace_id in guest_ws_ids or proj.workspace_id == target_workspace.id:
+            db.delete(g_pm)
+            continue
+
+        # Project belongs to an external workspace: preserve membership for the user
+        if target_session is not None:
+            target_pm = (
+                db.query(ProjectMember)
+                .filter(
+                    ProjectMember.project_id == g_pm.project_id,
+                    ProjectMember.session_id == target_session.id,
+                )
+                .one_or_none()
+            )
+            # Never grant ownership or elevated privileges
+            safe_role = g_pm.role if g_pm.role != "owner" else "editor"
+
+            if target_pm is not None:
+                curr_weight = ROLE_HIERARCHY.get(target_pm.role, 0)
+                guest_weight = ROLE_HIERARCHY.get(safe_role, 0)
+                if guest_weight > curr_weight:
+                    target_pm.role = safe_role
+                db.delete(g_pm)
+            else:
+                g_pm.session_id = target_session.id
+                g_pm.role = safe_role
+
+    # Also preserve any external workspace collaborator memberships
+    guest_workspace_memberships = (
+        db.query(WorkspaceMember)
+        .filter(
+            WorkspaceMember.session_id == guest_session.id,
+            WorkspaceMember.workspace_id.notin_(guest_ws_ids),
+            WorkspaceMember.workspace_id != target_workspace.id,
+        )
+        .all()
+    )
+    for g_wm in guest_workspace_memberships:
+        if target_session is not None:
+            target_wm = (
+                db.query(WorkspaceMember)
+                .filter(
+                    WorkspaceMember.workspace_id == g_wm.workspace_id,
+                    WorkspaceMember.session_id == target_session.id,
+                )
+                .one_or_none()
+            )
+            safe_role = g_wm.role if g_wm.role != "owner" else "editor"
+            if target_wm is not None:
+                curr_w = ROLE_HIERARCHY.get(target_wm.role, 0)
+                guest_w = ROLE_HIERARCHY.get(safe_role, 0)
+                if guest_w > curr_w:
+                    target_wm.role = safe_role
+                db.delete(g_wm)
+            else:
+                g_wm.session_id = target_session.id
+                g_wm.role = safe_role
 
     # Associate guest session with user and retire it
     guest_session.user_id = user.id
@@ -211,7 +292,9 @@ def register_user(
             and not guest_session.is_revoked
             and (guest_session.user_id is None or guest_session.user_id == user.id)
         ):
-            claimed_list = _transfer_guest_projects_internal(guest_session, user, user_ws, db)
+            claimed_list = _transfer_guest_projects_internal(
+                guest_session, user, user_ws, db, target_session=session_obj
+            )
             claimable_count = len(claimed_list)
 
     db.commit()

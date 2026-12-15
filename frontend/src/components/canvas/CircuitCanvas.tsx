@@ -68,6 +68,8 @@ import {
 import { RenameNodeDialog } from "./RenameNodeDialog";
 import type { RemoteCollaborator } from "../../services/collaborationWsService";
 import { RemoteCursorsOverlay } from "./RemoteCursorsOverlay";
+import { AgentDiffOverlay } from "./AgentDiffOverlay";
+import type { AgentDiff } from "../../api/agentApi";
 
 const nodeTypes = {
   circuitComponent: ComponentNode,
@@ -170,6 +172,7 @@ interface CircuitCanvasProps {
   measurementSnapshot?: MeasurementSnapshot | null;
   annotationState?: ReturnType<typeof useMeasurementAnnotations>;
   collaborators?: RemoteCollaborator[];
+  agentDiff?: AgentDiff | null;
   onPointerMoveFlow?: (pos: { x: number; y: number } | null) => void;
   onSelectionChangeFlow?: (selectedIds: string[]) => void;
 }
@@ -387,6 +390,7 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
   measurementSnapshot,
   annotationState,
   collaborators,
+  agentDiff,
   onPointerMoveFlow,
   onSelectionChangeFlow,
 }, ref) => {
@@ -2066,6 +2070,13 @@ export const CircuitCanvas = forwardRef<CircuitCanvasHandle, CircuitCanvasProps>
         {collaborators && collaborators.length > 0 && (
           <ViewportPortal>
             <RemoteCursorsOverlay collaborators={collaborators} />
+          </ViewportPortal>
+        )}
+
+        {/* AI Agent Proposed Changes Canvas Overlay */}
+        {agentDiff && (
+          <ViewportPortal>
+            <AgentDiffOverlay diff={agentDiff} />
           </ViewportPortal>
         )}
 

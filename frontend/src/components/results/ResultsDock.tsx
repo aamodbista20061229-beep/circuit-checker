@@ -49,6 +49,14 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
     }
   };
 
+  const handleHeaderClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (target.closest("button, [role='button'], input, select, a")) {
+      return;
+    }
+    handleToggleCollapse();
+  };
+
   const mode = simulation.snapshot?.mode ?? circuit.analysis.mode;
   const hasResults = simulation.snapshot !== null;
   const inFlight = simulation.isSimulating || simulation.isValidating;
@@ -138,7 +146,11 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
       }}
     >
       {/* Dock Bar / Header */}
-      <div className="h-[38px] px-3 flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-main)] text-xs shrink-0">
+      <div
+        onClick={handleHeaderClick}
+        className="h-[38px] px-3 flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-main)] text-xs shrink-0 cursor-pointer select-none transition-colors hover:bg-[var(--bg-elevated)]/40"
+        title={isCollapsed ? "Click header to expand Simulation Results" : undefined}
+      >
         {/* Left: Collapsed toggle, Mode, and Tabs */}
         <div className="flex items-center gap-2 overflow-x-auto whitespace-nowrap min-w-0">
           {/* Expand/Collapse Button */}
@@ -169,6 +181,13 @@ export const ResultsDock: React.FC<ResultsDockProps> = ({
               SIMULATION RESULTS
             </span>
           </button>
+
+          {/* Collapsed Expand Hint */}
+          {isCollapsed && (
+            <span className="text-[10px] text-[var(--text-secondary)] opacity-70 hidden sm:inline-flex items-center gap-1 select-none">
+              <span>(Click to expand)</span>
+            </span>
+          )}
 
           {/* Mode Pill */}
           <span className="px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] shrink-0 whitespace-nowrap">

@@ -6,6 +6,8 @@ import {
   restoreArchivedProject,
   deleteArchivedProject,
   pruneArchivedProjects,
+  shouldArchiveBeforeReplacement,
+  preserveDraftBeforeReplacement,
 } from "../projectStorage";
 import { createEmptyCircuitDocument } from "../circuitAdapter";
 import type { CircuitDocument } from "../../types/circuit";
@@ -327,5 +329,141 @@ describe("projectStorage - IndexedDB archival operations", () => {
     await deleteArchivedProject(key);
     const archivesAfter = await listArchivedProjects();
     expect(archivesAfter.some((a) => a.archiveKey === key)).toBe(false);
+  });
+
+  describe("GAP-17-01: shouldArchiveBeforeReplacement and preserveDraftBeforeReplacement", () => {
+    it("returns false for null or undefined document", () => {
+      expect(shouldArchiveBeforeReplacement(null)).toBe(false);
+      expect(shouldArchiveBeforeReplacement(undefined)).toBe(false);
+    });
+
+    it("returns false when destinationProjectId matches active doc backendProjectId", () => {
+      const doc: ProjectDocument = {
+        schema_version: "1.0",
+        project: { id: "p1", name: "P1", createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+        circuit: {
+          ...fallback,
+          components: [{ id: "r1", type: "resistor", designator: "R1", parameters: { resistance: 1000 }, terminals: [], visual: { position: { x: 0, y: 0 }, rotation: 0, label_visible: true } }],
+        },
+        presentation: { groups: [] },
+        sync: {
+          backendProjectId: "remote_123",
+          workspaceId: "ws_1",
+          backendRevision: 1,
+          lastSyncedAt: "2026-01-01",
+          hasUnsyncedWork: true,
+        },
+      };
+      // Same project being reopened: should not archive
+      expect(shouldArchiveBeforeReplacement(doc, "remote_123")).toBe(false);
+    });
+
+    it("returns false when circuit canvas is completely empty (no components or connections)", () => {
+      const emptyDoc: ProjectDocument = {
+        schema_version: "1.0",
+        project: { id: "p_empty", name: "Empty", createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+        circuit: { ...fallback, components: [], connections: [] },
+        presentation: { groups: [] },
+      };
+      expect(shouldArchiveBeforeReplacement(emptyDoc)).toBe(false);
+    });
+
+    it("returns false when project is already safely synchronized with backend (hasUnsyncedWork: false)", () => {
+      const syncedDoc: ProjectDocument = {
+        schema_version: "1.0",
+        project: { id: "p_synced", name: "Synced", createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+        circuit: {
+          ...fallback,
+          components: [{ id: "r1", type: "resistor", designator: "R1", parameters: { resistance: 1000 }, terminals: [], visual: { position: { x: 0, y: 0 }, rotation: 0, label_visible: true } }],
+        },
+        presentation: { groups: [] },
+        sync: {
+          backendProjectId: "remote_abc",
+          workspaceId: "ws_1",
+          backendRevision: 5,
+          lastSyncedAt: "2026-01-01",
+          hasUnsyncedWork: false,
+        },
+      };
+      expect(shouldArchiveBeforeReplacement(syncedDoc, "remote_xyz")).toBe(false);
+    });
+
+    it("returns true for unsynced local-only guest draft with components", () => {
+      const guestDraft: ProjectDocument = {
+        schema_version: "1.0",
+        project: { id: "p_guest", name: "Guest Draft", createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+        circuit: {
+          ...fallback,
+          components: [{ id: "c1", type: "capacitor", designator: "C1", parameters: { capacitance: 1e-6, initial_voltage: 0 }, terminals: [], visual: { position: { x: 0, y: 0 }, rotation: 0, label_visible: true } }],
+        },
+        presentation: { groups: [] },
+        // sync is undefined -> local-only draft
+      };
+      expect(shouldArchiveBeforeReplacement(guestDraft)).toBe(true);
+      expect(shouldArchiveBeforeReplacement(guestDraft, "dest_remote_proj")).toBe(true);
+    });
+
+    it("returns true for project with sync metadata and hasUnsyncedWork: true", () => {
+      const modifiedDoc: ProjectDocument = {
+        schema_version: "1.0",
+        project: { id: "p_mod", name: "Modified", createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+        circuit: {
+          ...fallback,
+          components: [{ id: "r1", type: "resistor", designator: "R1", parameters: { resistance: 1000 }, terminals: [], visual: { position: { x: 0, y: 0 }, rotation: 0, label_visible: true } }],
+        },
+        presentation: { groups: [] },
+        sync: {
+          backendProjectId: "remote_abc",
+          workspaceId: "ws_1",
+          backendRevision: 2,
+          lastSyncedAt: "2026-01-01",
+          hasUnsyncedWork: true,
+        },
+      };
+      expect(shouldArchiveBeforeReplacement(modifiedDoc, "different_remote_proj")).toBe(true);
+    });
+
+    it("preserveDraftBeforeReplacement archives unsynced draft and returns archive key", async () => {
+      const guestDraft: ProjectDocument = {
+        schema_version: "1.0",
+        project: { id: "p_precious", name: "Precious Work", createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+        circuit: {
+          ...fallback,
+          components: [{ id: "v1", type: "dc_voltage_source", designator: "V1", parameters: { voltage: 5 }, terminals: [], visual: { position: { x: 0, y: 0 }, rotation: 0, label_visible: true } }],
+        },
+        presentation: { groups: [] },
+      };
+
+      const key = await preserveDraftBeforeReplacement(guestDraft);
+      expect(key).not.toBeNull();
+      expect(key).toMatch(/^archived_p_precious_/);
+
+      // Verify it was persisted to IndexedDB store
+      const stored = fakeStore.get(key!) as ProjectDocument;
+      expect(stored).toBeDefined();
+      expect(stored.project.name).toBe("Precious Work");
+    });
+
+    it("preserveDraftBeforeReplacement returns null and does not archive safely synced document", async () => {
+      const syncedDoc: ProjectDocument = {
+        schema_version: "1.0",
+        project: { id: "p_synced", name: "Synced", createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+        circuit: {
+          ...fallback,
+          components: [{ id: "r1", type: "resistor", designator: "R1", parameters: { resistance: 1000 }, terminals: [], visual: { position: { x: 0, y: 0 }, rotation: 0, label_visible: true } }],
+        },
+        presentation: { groups: [] },
+        sync: {
+          backendProjectId: "remote_abc",
+          workspaceId: "ws_1",
+          backendRevision: 2,
+          lastSyncedAt: "2026-01-01",
+          hasUnsyncedWork: false,
+        },
+      };
+
+      const key = await preserveDraftBeforeReplacement(syncedDoc, "remote_xyz");
+      expect(key).toBeNull();
+    });
   });
 });

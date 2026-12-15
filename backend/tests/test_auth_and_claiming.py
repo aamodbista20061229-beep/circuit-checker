@@ -16,6 +16,7 @@ from app.core.exceptions import AppError
 from app.db.models import (
     Base,
     Project,
+    ProjectMember,
     ProjectRevision,
     SessionModel,
     User,
@@ -401,3 +402,261 @@ def test_rename_and_delete_project(client: TestClient):
     # Verify deleted
     get_res = client.get(f"/api/v1/projects/{p_id}", headers=headers)
     assert get_res.status_code == 404
+
+
+def test_claim_preserves_external_project_membership(client: TestClient):
+    # 1. Host user Alice creates a project
+    alice_reg = client.post(
+        "/api/v1/auth/register",
+        json={"email": "alice@example.com", "password": "Password123!", "display_name": "Alice"},
+    ).json()
+    alice_headers = {"Authorization": f"Bearer {alice_reg['token']}"}
+
+    alice_proj = client.post(
+        "/api/v1/projects",
+        json={"name": "Alice Project", "circuit": _sample_circuit("Alice Project")},
+        headers=alice_headers,
+    ).json()
+    alice_proj_id = alice_proj["id"]
+
+    # Alice creates a project-scoped invitation with role "editor"
+    invite_res = client.post(
+        f"/api/v1/projects/{alice_proj_id}/invitations",
+        json={"role": "editor", "max_uses": 2, "expiry_days": 3},
+        headers=alice_headers,
+    )
+    assert invite_res.status_code == 201
+    invite_token = invite_res.json()["invitation_token"]
+
+    # 2. Guest session Bob accepts the invitation
+    guest_res = client.post("/api/v1/sessions/guest", json={"display_name": "Guest Bob"}).json()
+    guest_token = guest_res["session_token"]
+    guest_headers = {"Authorization": f"Bearer {guest_token}"}
+
+    accept_res = client.post(
+        "/api/v1/invitations/accept",
+        json={"token": invite_token},
+        headers=guest_headers,
+    )
+    assert accept_res.status_code == 200
+
+    # Guest Bob also creates an own guest circuit
+    bob_guest_circuit = client.post(
+        "/api/v1/projects",
+        json={"name": "Bob Guest Circuit", "circuit": _sample_circuit("Bob Guest Circuit")},
+        headers=guest_headers,
+    ).json()
+    bob_circuit_id = bob_guest_circuit["id"]
+
+    # 3. Bob registers an account and claims the guest session
+    bob_reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "bob@example.com",
+            "password": "Password123!",
+            "display_name": "Bob",
+            "guest_session_token": guest_token,
+        },
+    )
+    assert bob_reg.status_code == 201
+    bob_headers = {"Authorization": f"Bearer {bob_reg.json()['token']}"}
+
+    # 4. Verify Bob has both projects in dashboard with proper roles
+    bob_projects = client.get("/api/v1/projects", headers=bob_headers).json()
+    proj_map = {p["id"]: p for p in bob_projects}
+    assert bob_circuit_id in proj_map
+    assert proj_map[bob_circuit_id]["role"] == "owner"
+    assert alice_proj_id in proj_map
+    assert proj_map[alice_proj_id]["role"] == "editor"
+
+    # Bob can access and edit Alice's project as editor
+    patch_res = client.patch(
+        f"/api/v1/projects/{alice_proj_id}/rename",
+        json={"name": "Alice Project Edited"},
+        headers=bob_headers,
+    )
+    assert patch_res.status_code == 200
+    assert patch_res.json()["name"] == "Alice Project Edited"
+
+
+def test_claim_membership_duplicate_handling_and_role_merge(client: TestClient):
+    # Host creates project
+    host_reg = client.post(
+        "/api/v1/auth/register",
+        json={"email": "host@example.com", "password": "Password123!", "display_name": "Host"},
+    ).json()
+    host_headers = {"Authorization": f"Bearer {host_reg['token']}"}
+
+    proj = client.post(
+        "/api/v1/projects",
+        json={"name": "Shared Lab", "circuit": _sample_circuit("Shared Lab")},
+        headers=host_headers,
+    ).json()
+    proj_id = proj["id"]
+
+    # Invites viewer and editor
+    invite_v = client.post(
+        f"/api/v1/projects/{proj_id}/invitations",
+        json={"role": "viewer", "max_uses": 2, "expiry_days": 3},
+        headers=host_headers,
+    ).json()
+    invite_e = client.post(
+        f"/api/v1/projects/{proj_id}/invitations",
+        json={"role": "editor", "max_uses": 2, "expiry_days": 3},
+        headers=host_headers,
+    ).json()
+
+    # Registered user Grace registers and accepts as viewer
+    grace_reg = client.post(
+        "/api/v1/auth/register",
+        json={"email": "grace@example.com", "password": "Password123!", "display_name": "Grace"},
+    ).json()
+    grace_headers = {"Authorization": f"Bearer {grace_reg['token']}"}
+    client.post("/api/v1/invitations/accept", json={"token": invite_v["invitation_token"]}, headers=grace_headers)
+
+    # Guest Grace accepted as editor
+    guest_res = client.post("/api/v1/sessions/guest", json={"display_name": "Guest Grace"}).json()
+    guest_token = guest_res["session_token"]
+    guest_headers = {"Authorization": f"Bearer {guest_token}"}
+    client.post("/api/v1/invitations/accept", json={"token": invite_e["invitation_token"]}, headers=guest_headers)
+
+    # Grace claims the guest session
+    claim_res = client.post(
+        "/api/v1/projects/claim",
+        json={"guest_session_token": guest_token},
+        headers=grace_headers,
+    )
+    assert claim_res.status_code == 200
+
+    # Role merged to editor (max(viewer, editor)), no duplicate records
+    grace_projects = client.get("/api/v1/projects", headers=grace_headers).json()
+    p_info = next(p for p in grace_projects if p["id"] == proj_id)
+    assert p_info["role"] == "editor"
+
+
+def test_claim_does_not_grant_owner_or_elevated_privileges(client: TestClient):
+    # Host creates project
+    host_reg = client.post(
+        "/api/v1/auth/register",
+        json={"email": "host2@example.com", "password": "Password123!", "display_name": "Host2"},
+    ).json()
+    host_headers = {"Authorization": f"Bearer {host_reg['token']}"}
+
+    proj = client.post(
+        "/api/v1/projects",
+        json={"name": "Host Project", "circuit": _sample_circuit("Host Project")},
+        headers=host_headers,
+    ).json()
+    proj_id = proj["id"]
+
+    # Invites as editor
+    invite = client.post(
+        f"/api/v1/projects/{proj_id}/invitations",
+        json={"role": "editor", "max_uses": 2, "expiry_days": 3},
+        headers=host_headers,
+    ).json()
+
+    # Guest accepts
+    guest_res = client.post("/api/v1/sessions/guest", json={"display_name": "Guest Collaborator"}).json()
+    guest_token = guest_res["session_token"]
+    guest_headers = {"Authorization": f"Bearer {guest_token}"}
+    client.post("/api/v1/invitations/accept", json={"token": invite["invitation_token"]}, headers=guest_headers)
+
+    # Guest registers
+    user_reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "collab@example.com",
+            "password": "Password123!",
+            "display_name": "Collab",
+            "guest_session_token": guest_token,
+        },
+    ).json()
+    user_headers = {"Authorization": f"Bearer {user_reg['token']}"}
+
+    # Verify collaborator cannot delete project (only owner can delete)
+    del_res = client.delete(f"/api/v1/projects/{proj_id}", headers=user_headers)
+    assert del_res.status_code == 403
+    assert del_res.json()["error"]["code"] == "INSUFFICIENT_PERMISSIONS"
+
+
+def test_claim_unauthorized_access_prevention(client: TestClient):
+    # Secret project owned by third party
+    charlie_reg = client.post(
+        "/api/v1/auth/register",
+        json={"email": "charlie@example.com", "password": "Password123!", "display_name": "Charlie"},
+    ).json()
+    charlie_headers = {"Authorization": f"Bearer {charlie_reg['token']}"}
+
+    secret_proj = client.post(
+        "/api/v1/projects",
+        json={"name": "Secret Circuit", "circuit": _sample_circuit("Secret Circuit")},
+        headers=charlie_headers,
+    ).json()
+    secret_id = secret_proj["id"]
+
+    # Guest session unrelated to Charlie
+    guest_res = client.post("/api/v1/sessions/guest", json={"display_name": "Guest Unrelated"}).json()
+    guest_token = guest_res["session_token"]
+
+    # User registers claiming guest session
+    user_reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "user@example.com",
+            "password": "Password123!",
+            "display_name": "User",
+            "guest_session_token": guest_token,
+        },
+    ).json()
+    user_headers = {"Authorization": f"Bearer {user_reg['token']}"}
+
+    # User has no access to Charlie's secret project
+    res = client.get(f"/api/v1/projects/{secret_id}", headers=user_headers)
+    assert res.status_code == 404
+    assert res.json()["error"]["code"] == "PROJECT_NOT_FOUND"
+
+
+def test_claim_transactional_rollback_on_error(client: TestClient, monkeypatch):
+    from app.api import projects as projects_api_module
+
+    # Guest creates circuit
+    guest_res = client.post("/api/v1/sessions/guest", json={"display_name": "Guest Rollback"}).json()
+    guest_token = guest_res["session_token"]
+    guest_headers = {"Authorization": f"Bearer {guest_token}"}
+
+    guest_circuit = client.post(
+        "/api/v1/projects",
+        json={"name": "Precious Guest Circuit", "circuit": _sample_circuit("Precious")},
+        headers=guest_headers,
+    ).json()
+    circuit_id = guest_circuit["id"]
+
+    # Register user
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"email": "helen@example.com", "password": "Password123!", "display_name": "Helen"},
+    ).json()
+    helen_headers = {"Authorization": f"Bearer {reg['token']}"}
+
+    # Simulate an error right before commit in _transfer_guest_projects_internal
+    original_transfer = projects_api_module._transfer_guest_projects_internal
+
+    def fail_transfer(*args, **kwargs):
+        original_transfer(*args, **kwargs)
+        raise RuntimeError("Simulated mid-transaction failure")
+
+    monkeypatch.setattr(projects_api_module, "_transfer_guest_projects_internal", fail_transfer)
+
+    # Claim attempt should raise 500 / fail and roll back transaction
+    with pytest.raises(RuntimeError, match="Simulated mid-transaction failure"):
+        client.post(
+            "/api/v1/projects/claim",
+            json={"guest_session_token": guest_token},
+            headers=helen_headers,
+        )
+
+    # Verify guest circuit was NOT transferred and guest session is NOT revoked
+    guest_projs = client.get("/api/v1/projects", headers=guest_headers)
+    assert guest_projs.status_code == 200
+    assert any(p["id"] == circuit_id for p in guest_projs.json())

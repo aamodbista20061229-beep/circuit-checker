@@ -52,7 +52,7 @@ export const DEFAULT_WORKSPACE_PREFERENCES: WorkspacePreferences = {
   dockPosition: "bottom",
   dockHeight: DOCK_DEFAULT_HEIGHT,
   dockWidth: DOCK_DEFAULT_WIDTH,
-  isDockCollapsed: false,
+  isDockCollapsed: true,
   isDockMaximized: false,
   activePreset: "split_workspace",
   smartAssistanceEnabled: true,

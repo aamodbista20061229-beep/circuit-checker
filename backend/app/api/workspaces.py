@@ -70,12 +70,33 @@ def require_workspace(
         .order_by(WorkspaceMember.created_at.asc())
         .first()
     )
+    if wm is None and session.user_id:
+        user_session_ids = [
+            s[0]
+            for s in db.query(SessionModel.id)
+            .filter(SessionModel.user_id == session.user_id)
+            .all()
+        ]
+        if user_session_ids:
+            wm = (
+                db.query(WorkspaceMember)
+                .filter(WorkspaceMember.session_id.in_(user_session_ids))
+                .order_by(WorkspaceMember.created_at.asc())
+                .first()
+            )
+
     if wm is not None:
         workspace = db.query(Workspace).filter_by(id=wm.workspace_id).one_or_none()
         if workspace is not None:
             return workspace
 
     workspace = db.query(Workspace).filter_by(owner_id=session.id).first()
+    if workspace is None and session.user_id:
+        workspace = (
+            db.query(Workspace)
+            .filter(Workspace.owner_type == "user", Workspace.owner_id == session.user_id)
+            .first()
+        )
     if workspace is None:
         workspace = db.query(Workspace).filter_by(token_hash=session.token_hash).first()
 

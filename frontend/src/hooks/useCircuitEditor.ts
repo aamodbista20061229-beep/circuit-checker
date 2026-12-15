@@ -35,6 +35,7 @@ import {
 
 export type { DetectedAnalysisMode, RecommendedSolverMode, ClassificationResult };
 export type SelectedAnalysisMode = "auto" | "dc" | "ac" | "transient";
+export type MutationSource = "local" | "remote" | "initial";
 
 export const MAX_HISTORY = 50;
 
@@ -49,6 +50,7 @@ interface EditorSnapshot {
   document: CircuitDocument;
   groups: CircuitGroup[];
   opId?: string;
+  source?: MutationSource;
 }
 
 interface EditorHistory {
@@ -61,7 +63,8 @@ function pushHistory(
   state: EditorHistory,
   nextDoc: CircuitDocument,
   nextGroups?: CircuitGroup[],
-  opId?: string
+  opId?: string,
+  source: MutationSource = "local"
 ): EditorHistory {
   const nextPast = [...state.past, state.present];
   if (nextPast.length > MAX_HISTORY) {
@@ -73,6 +76,7 @@ function pushHistory(
       document: nextDoc,
       groups: nextGroups ?? state.present.groups,
       opId,
+      source,
     },
     future: [],
   };
@@ -81,12 +85,14 @@ function pushHistory(
 export function useCircuitEditor(initialDoc?: CircuitDocument, initialGroups?: CircuitGroup[]) {
   const mutationVersionRef = useRef<number>(1);
   const [mutationVersion, setMutationVersion] = useState<number>(1);
+  const lastMutationSourceRef = useRef<MutationSource>("initial");
 
   const [history, setHistory] = useState<EditorHistory>(() => ({
     past: [],
     present: {
       document: initialDoc ?? createEmptyCircuitDocument(),
       groups: initialGroups ?? [],
+      source: "initial",
     },
     future: [],
   }));
@@ -117,21 +123,26 @@ export function useCircuitEditor(initialDoc?: CircuitDocument, initialGroups?: C
     setSelectedAnalysisMode("auto");
   }, []);
 
-  const loadProject = useCallback((doc: CircuitDocument, newGroups?: CircuitGroup[], opId?: string) => {
-    mutationVersionRef.current += 1;
-    setMutationVersion(mutationVersionRef.current);
-    setHistory({
-      past: [],
-      present: {
-        document: doc,
-        groups: newGroups ?? [],
-        opId,
-      },
-      future: [],
-    });
-    setSelectedNodeIds(new Set());
-    setSelectedEdgeIds(new Set());
-  }, []);
+  const loadProject = useCallback(
+    (doc: CircuitDocument, newGroups?: CircuitGroup[], opId?: string, source: MutationSource = "remote") => {
+      mutationVersionRef.current += 1;
+      lastMutationSourceRef.current = source;
+      setMutationVersion(mutationVersionRef.current);
+      setHistory({
+        past: [],
+        present: {
+          document: doc,
+          groups: newGroups ?? [],
+          opId,
+          source,
+        },
+        future: [],
+      });
+      setSelectedNodeIds(new Set());
+      setSelectedEdgeIds(new Set());
+    },
+    []
+  );
 
   const recordCommittedOpId = useCallback((opId: string) => {
     setHistory((prev) => ({
@@ -152,17 +163,19 @@ export function useCircuitEditor(initialDoc?: CircuitDocument, initialGroups?: C
   }, [history.future]);
 
   const replaceDocumentIfVersionMatches = useCallback(
-    (expectedVersion: number, newDoc: CircuitDocument, newGroups?: CircuitGroup[]): boolean => {
+    (expectedVersion: number, newDoc: CircuitDocument, newGroups?: CircuitGroup[], source: MutationSource = "remote"): boolean => {
       if (mutationVersionRef.current !== expectedVersion) {
         return false;
       }
       mutationVersionRef.current += 1;
+      lastMutationSourceRef.current = source;
       setMutationVersion(mutationVersionRef.current);
       setHistory({
         past: [],
         present: {
           document: newDoc,
           groups: newGroups ?? [],
+          source,
         },
         future: [],
       });
@@ -174,6 +187,7 @@ export function useCircuitEditor(initialDoc?: CircuitDocument, initialGroups?: C
   );
 
   const getMutationVersion = useCallback(() => mutationVersionRef.current, []);
+  const getLastMutationSource = useCallback(() => lastMutationSourceRef.current, []);
 
   // Synchronized active circuit for consumer components
   const activeCircuit = useMemo<CircuitDocument>(() => {
@@ -1431,6 +1445,7 @@ export function useCircuitEditor(initialDoc?: CircuitDocument, initialGroups?: C
     setCommonAcFrequency,
     mutationVersion,
     getMutationVersion,
+    getLastMutationSource,
     replaceDocumentIfVersionMatches,
     recordCommittedOpId,
     getCurrentOpId,

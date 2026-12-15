@@ -1,4 +1,4 @@
-import { beforeAll, describe, it, expect, vi } from "vitest";
+import { beforeAll, beforeEach, describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import App from "../../../App";
 
@@ -28,6 +28,10 @@ beforeAll(() => {
 
   Element.prototype.setPointerCapture = vi.fn();
   Element.prototype.releasePointerCapture = vi.fn();
+});
+
+beforeEach(() => {
+  localStorage.clear();
 });
 
 describe("WorkspaceGridLayout (Phase 1)", () => {
@@ -97,5 +101,30 @@ describe("WorkspaceGridLayout (Phase 1)", () => {
     // Decrease with ArrowLeft
     fireEvent.keyDown(splitter, { key: "ArrowLeft" });
     expect(rootGrid.style.gridTemplateColumns).toBe("300px 1fr 0px");
+  });
+
+  it("integrates AI Assistant drawer into CSS grid without overlapping canvas or dock", () => {
+    const { container } = render(<App />);
+
+    const rootGrid = container.firstElementChild as HTMLElement;
+    expect(rootGrid.style.gridTemplateColumns).toBe("280px 1fr 0px");
+
+    // Initially agent is closed
+    expect(container.querySelector("#workspace-agent")).toBeNull();
+
+    // Toggle assistant open
+    const toggleBtn = screen.getByRole("button", { name: "Toggle AI Circuit Assistant" });
+    fireEvent.click(toggleBtn);
+
+    // Grid allocates 360px column for the assistant
+    expect(rootGrid.style.gridTemplateColumns).toBe("280px 1fr 0px 360px");
+
+    const agentDrawer = container.querySelector("#workspace-agent") as HTMLElement;
+    expect(agentDrawer).not.toBeNull();
+    expect(agentDrawer.style.gridArea).toBe("agent");
+
+    // Sibling cells are separate in the grid layout
+    const canvas = container.querySelector("#workspace-canvas") as HTMLElement;
+    expect(canvas.contains(agentDrawer)).toBe(false);
   });
 });

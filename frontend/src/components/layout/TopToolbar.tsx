@@ -49,6 +49,9 @@ export interface TopToolbarProps {
   hasTransientResults?: boolean;
   effectiveRole?: "owner" | "editor" | "viewer" | "local";
   onOpenShareModal?: () => void;
+  onToggleAgent?: () => void;
+  isAgentOpen?: boolean;
+  isAgentReviewPending?: boolean;
   onSessionReset?: () => void;
   collaborators?: RemoteCollaborator[];
   connectionStatus?: "disconnected" | "connecting" | "connected";
@@ -73,6 +76,9 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   hasTransientResults = false,
   effectiveRole = "local",
   onOpenShareModal,
+  onToggleAgent,
+  isAgentOpen = false,
+  isAgentReviewPending = false,
   onSessionReset,
   collaborators = [],
   connectionStatus = "connected",
@@ -296,6 +302,33 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             collaborators={collaborators}
             connectionStatus={connectionStatus}
           />
+        )}
+
+        {/* AI Circuit Assistant Button */}
+        {onToggleAgent && (
+          <Tooltip content="AI Circuit Assistant" position="bottom">
+            <button
+              type="button"
+              onClick={onToggleAgent}
+              data-testid="toolbar-agent-btn"
+              className={`h-7 px-2.5 flex items-center gap-1.5 rounded-md border text-[11px] font-medium transition-colors ${
+                isAgentOpen
+                  ? "border-indigo-500 bg-indigo-500/20 text-indigo-300"
+                  : isAgentReviewPending
+                  ? "border-emerald-500 bg-emerald-500/20 text-emerald-300 animate-pulse"
+                  : "border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-indigo-500/60 hover:bg-indigo-500/10"
+              }`}
+              aria-label="Toggle AI Circuit Assistant"
+            >
+              <svg className="w-3.5 h-3.5 text-indigo-400" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 2L14.4 7.6L20 10L14.4 12.4L12 18L9.6 12.4L4 10L9.6 7.6L12 2Z" />
+              </svg>
+              <span>AI Assistant</span>
+              {isAgentReviewPending && (
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              )}
+            </button>
+          </Tooltip>
         )}
 
         {/* Share Project Button */}

@@ -287,7 +287,33 @@ def get_effective_project_role(
         .filter_by(workspace_id=project.workspace_id, session_id=session.id)
         .one_or_none()
     )
+    if wm is None and session.user_id:
+        user_session_ids = [
+            s[0]
+            for s in db.query(SessionModel.id)
+            .filter(SessionModel.user_id == session.user_id)
+            .all()
+        ]
+        if user_session_ids:
+            wm = (
+                db.query(WorkspaceMember)
+                .filter(
+                    WorkspaceMember.workspace_id == project.workspace_id,
+                    WorkspaceMember.session_id.in_(user_session_ids),
+                )
+                .order_by(WorkspaceMember.created_at.desc())
+                .first()
+            )
     workspace_role: RoleName = wm.role if wm else "none"
+
+    # Direct workspace ownership fallback if no explicit WorkspaceMember row
+    if workspace_role == "none":
+        ws = db.query(Workspace).filter(Workspace.id == project.workspace_id).one_or_none()
+        if ws is not None:
+            if ws.owner_type == "guest" and ws.owner_id == session.id:
+                workspace_role = "owner"
+            elif session.user_id and ws.owner_type == "user" and ws.owner_id == session.user_id:
+                workspace_role = "owner"
 
     # 2. Check project membership
     pm = (
@@ -295,6 +321,23 @@ def get_effective_project_role(
         .filter_by(project_id=project.id, session_id=session.id)
         .one_or_none()
     )
+    if pm is None and session.user_id:
+        user_session_ids = [
+            s[0]
+            for s in db.query(SessionModel.id)
+            .filter(SessionModel.user_id == session.user_id)
+            .all()
+        ]
+        if user_session_ids:
+            pm = (
+                db.query(ProjectMember)
+                .filter(
+                    ProjectMember.project_id == project.id,
+                    ProjectMember.session_id.in_(user_session_ids),
+                )
+                .order_by(ProjectMember.created_at.desc())
+                .first()
+            )
     project_member_role: RoleName = pm.role if pm else "none"
 
     # 3. Resolve max role
@@ -333,11 +376,38 @@ def get_effective_workspace_role(
             message=f"Workspace '{workspace_id}' was not found.",
         )
 
+    # 1. Direct workspace ownership takes precedence
+    if workspace.owner_type == "guest" and workspace.owner_id == session.id:
+        return "owner", workspace
+    if session.user_id and workspace.owner_type == "user" and workspace.owner_id == session.user_id:
+        return "owner", workspace
+
+    # 2. Check workspace membership for active session
     wm = (
         db.query(WorkspaceMember)
         .filter_by(workspace_id=workspace.id, session_id=session.id)
         .one_or_none()
     )
+
+    # 3. Check workspace membership across all sessions of the authenticated user
+    if wm is None and session.user_id:
+        user_session_ids = [
+            s[0]
+            for s in db.query(SessionModel.id)
+            .filter(SessionModel.user_id == session.user_id)
+            .all()
+        ]
+        if user_session_ids:
+            wm = (
+                db.query(WorkspaceMember)
+                .filter(
+                    WorkspaceMember.workspace_id == workspace.id,
+                    WorkspaceMember.session_id.in_(user_session_ids),
+                )
+                .order_by(WorkspaceMember.created_at.desc())
+                .first()
+            )
+
     if wm is None or wm.role not in ROLE_HIERARCHY or ROLE_HIERARCHY[wm.role] == 0:
         raise AppError(
             status_code=404,

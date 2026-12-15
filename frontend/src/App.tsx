@@ -18,6 +18,8 @@ import { AnalysisMode, ComponentCatalogItem } from "./types/workspace";
 import { ResultsDock } from "./components/results/ResultsDock";
 import { KeyboardHelpPanel } from "./components/layout/KeyboardHelpPanel";
 import { WaveformStudioModal } from "./components/studio/WaveformStudioModal";
+import { useAgent } from "./hooks/useAgent";
+import { AgentPanel } from "./components/agent/AgentPanel";
 import { DockSplitter } from "./components/layout/DockSplitter";
 import {
   WorkspacePreferences,
@@ -37,8 +39,11 @@ import {
 import {
   loadActiveProject,
   saveActiveProject,
+  preserveDraftBeforeReplacement,
 } from "./utils/projectStorage";
+import { isCircuitAndPresentationEqual } from "./utils/projectEquality";
 import { createEmptyProjectDocument, type ProjectDocument } from "./types/project";
+import type { CircuitDocument } from "./types/circuit";
 import {
   saveRevision,
   executeRemoteUndo,
@@ -286,7 +291,7 @@ const WorkspaceApp: React.FC = () => {
         const stored = await loadActiveProject(editor.circuit);
         if (isMounted && stored) {
           setCurrentProjectDoc(stored);
-          editor.loadProject(stored.circuit, stored.presentation.groups);
+          editor.loadProject(stored.circuit, stored.presentation.groups, undefined, "initial");
         }
       } catch {
         // Safe fallback to default circuit
@@ -302,6 +307,25 @@ const WorkspaceApp: React.FC = () => {
 
   useEffect(() => {
     if (!isLoadedRef.current) return;
+
+    // Check mutation source and structural equality against the current project document
+    const mutationSource = editor.getLastMutationSource();
+
+    if (currentProjectDoc) {
+      const isUnchanged = isCircuitAndPresentationEqual(
+        editor.circuit,
+        editor.groups,
+        currentProjectDoc.circuit,
+        currentProjectDoc.presentation?.groups
+      );
+
+      // If document state is structurally identical or mutation originated from remote/initial hydration,
+      // do not mark hasUnsyncedWork or schedule a backend revision save.
+      if (isUnchanged || mutationSource === "remote" || mutationSource === "initial") {
+        return;
+      }
+    }
+
     const timer = setTimeout(async () => {
       const updatedDoc: ProjectDocument = currentProjectDoc
         ? {
@@ -334,13 +358,34 @@ const WorkspaceApp: React.FC = () => {
       }
     }, 500);
     return () => clearTimeout(timer);
-  }, [editor.circuit, editor.groups]);
+  }, [editor.circuit, editor.groups, editor.getLastMutationSource, currentProjectDoc]);
 
   const simulation = useSimulation({
     circuit: editor.circuit,
     unroutableConnectionIds: routing.unroutableConnectionIds,
     isManipulating: canvasManipulation.isManipulating,
     manipulationReason: canvasManipulation.reason,
+  });
+
+  const handleApplyAgentChanges = useCallback(
+    async (resultingDoc: CircuitDocument, _summary: string) => {
+      editor.loadProject(resultingDoc, editor.groups, undefined, "local");
+      if (currentProjectDoc) {
+        const updatedDoc: ProjectDocument = {
+          ...currentProjectDoc,
+          circuit: resultingDoc,
+        };
+        await saveActiveProject(updatedDoc);
+        setCurrentProjectDoc(updatedDoc);
+      }
+    },
+    [editor, currentProjectDoc],
+  );
+
+  const agent = useAgent({
+    projectId: currentProjectDoc?.sync?.backendProjectId || null,
+    currentCircuit: editor.circuit,
+    onApplyChanges: handleApplyAgentChanges,
   });
 
   const [conflictDetails, setConflictDetails] = useState<
@@ -394,7 +439,7 @@ const WorkspaceApp: React.FC = () => {
           editor.circuit
         );
         setCurrentProjectDoc(remoteDoc);
-        editor.loadProject(remoteDoc.circuit, remoteDoc.presentation.groups);
+        editor.loadProject(remoteDoc.circuit, remoteDoc.presentation.groups, undefined, "remote");
       } catch (err) {
         console.error("Revision gap catch-up error:", err);
       } finally {
@@ -706,22 +751,43 @@ const WorkspaceApp: React.FC = () => {
         <ProjectDashboard
           onOpenProject={async (projectId) => {
             try {
+              if (currentProjectDoc) {
+                await saveActiveProject({
+                  ...currentProjectDoc,
+                  circuit: editor.circuit,
+                  presentation: { groups: editor.groups },
+                });
+              }
               const loaded = await openRemoteProject(projectId, editor.circuit);
               setCurrentProjectDoc(loaded);
-              editor.loadProject(loaded.circuit, loaded.presentation.groups);
-              void saveActiveProject(loaded);
+              editor.loadProject(loaded.circuit, loaded.presentation.groups, undefined, "remote");
               navigate("editor");
             } catch (err) {
               console.error("Failed to load project:", err);
             }
           }}
-          onNewProject={() => {
-            const emptyCircuit = createEmptyCircuitDocument();
-            const emptyDoc = createEmptyProjectDocument(emptyCircuit, "Untitled Circuit");
-            setCurrentProjectDoc(emptyDoc);
-            editor.loadProject(emptyCircuit, []);
-            void saveActiveProject(emptyDoc);
-            navigate("editor");
+          onNewProject={async () => {
+            try {
+              const activeDoc: ProjectDocument = currentProjectDoc
+                ? {
+                    ...currentProjectDoc,
+                    circuit: editor.circuit,
+                    presentation: { groups: editor.groups },
+                  }
+                : (await loadActiveProject(editor.circuit)) || createEmptyProjectDocument(editor.circuit);
+
+              // Preserve unsaved active local draft before replacing with empty circuit
+              await preserveDraftBeforeReplacement(activeDoc);
+
+              const emptyCircuit = createEmptyCircuitDocument();
+              const emptyDoc = createEmptyProjectDocument(emptyCircuit, "Untitled Circuit");
+              setCurrentProjectDoc(emptyDoc);
+              editor.loadProject(emptyCircuit, [], undefined, "initial");
+              await saveActiveProject(emptyDoc);
+              navigate("editor");
+            } catch (err) {
+              console.error("Failed to create new project safely:", err);
+            }
           }}
           onBackToEditor={() => navigate("editor")}
           onOpenAuthModal={() => {
@@ -740,18 +806,29 @@ const WorkspaceApp: React.FC = () => {
           color: "var(--text-primary)",
           display: currentView === "editor" ? "grid" : "none",
           gridTemplateAreas: isBottomDock
-            ? `
-                "toolbar toolbar   toolbar"
-                "sidebar canvas    inspector"
-                "dock    dock      dock"
-              `
-            : `
-                "toolbar toolbar   toolbar   toolbar"
-                "sidebar canvas    inspector dock"
-              `,
+            ? agent.isOpen
+              ? `
+                  "toolbar toolbar   toolbar   toolbar"
+                  "sidebar canvas    inspector agent"
+                  "dock    dock      dock      agent"
+                `
+              : `
+                  "toolbar toolbar   toolbar"
+                  "sidebar canvas    inspector"
+                  "dock    dock      dock"
+                `
+            : agent.isOpen
+              ? `
+                  "toolbar toolbar   toolbar   toolbar toolbar"
+                  "sidebar canvas    inspector agent   dock"
+                `
+              : `
+                  "toolbar toolbar   toolbar   toolbar"
+                  "sidebar canvas    inspector dock"
+                `,
           gridTemplateColumns: isBottomDock
-            ? `${effectiveSidebarWidth}px 1fr ${effectiveInspectorWidth}px`
-            : `${effectiveSidebarWidth}px 1fr ${effectiveInspectorWidth}px ${
+            ? `${effectiveSidebarWidth}px 1fr ${effectiveInspectorWidth}px${agent.isOpen ? " 360px" : ""}`
+            : `${effectiveSidebarWidth}px 1fr ${effectiveInspectorWidth}px${agent.isOpen ? " 360px" : ""} ${
                 preferences.isDockCollapsed ? 38 : preferences.dockWidth
               }px`,
           gridTemplateRows: isBottomDock
@@ -766,6 +843,9 @@ const WorkspaceApp: React.FC = () => {
             collaborators={collaboration.collaborators}
             connectionStatus={collaboration.connectionStatus}
             effectiveRole={currentProjectDoc?.sync?.effectiveRole || "local"}
+            onToggleAgent={() => agent.setIsOpen(!agent.isOpen)}
+            isAgentOpen={agent.isOpen}
+            isAgentReviewPending={agent.status === "review_pending"}
             onOpenShareModal={() => setIsShareModalOpen(true)}
             onOpenAuthModal={(mode) => {
               setAuthInitialMode(mode || "login");
@@ -778,7 +858,7 @@ const WorkspaceApp: React.FC = () => {
               const emptyCircuit = createEmptyCircuitDocument();
               const emptyDoc = createEmptyProjectDocument(emptyCircuit, "Untitled Circuit");
               setCurrentProjectDoc(emptyDoc);
-              editor.loadProject(emptyCircuit, []);
+              editor.loadProject(emptyCircuit, [], undefined, "initial");
               void saveActiveProject(emptyDoc);
             }}
           analysisMode={
@@ -907,6 +987,7 @@ const WorkspaceApp: React.FC = () => {
           ref={canvasRef}
           onContextMenuChange={setIsContextMenuOpen}
           circuit={editor.circuit}
+          agentDiff={agent.previewDiff}
           routingMap={routing.routingMap}
           unroutableConnectionIds={routing.unroutableConnectionIds}
           onActiveManipulationChange={setCanvasManipulation}
@@ -1095,6 +1176,17 @@ const WorkspaceApp: React.FC = () => {
         />
       </section>
 
+      {/* AI Circuit Assistant Drawer in Grid */}
+      {agent.isOpen && (
+        <aside
+          id="workspace-agent"
+          style={{ gridArea: "agent" }}
+          className="h-full w-full overflow-hidden border-l border-[var(--color-border-subtle)] bg-[var(--color-surface)] shadow-lg z-20"
+        >
+          <AgentPanel agent={agent} onClose={() => agent.setIsOpen(false)} />
+        </aside>
+      )}
+
       <ComponentBrowserModal
         isOpen={isComponentBrowserOpen}
         onClose={() => setIsComponentBrowserOpen(false)}
@@ -1122,13 +1214,15 @@ const WorkspaceApp: React.FC = () => {
         canReplaceRemote={currentProjectDoc?.sync?.effectiveRole !== "viewer"}
         onFork={async () => {
           if (!currentProjectDoc) return;
+          // Note: pass undefined for workspaceId so fork targets the current user's default/owned workspace,
+          // rather than attempting to write to the host's workspace where the user is only an invited collaborator.
           const forked = await resolveConflictFork(
             currentProjectDoc,
-            currentProjectDoc.sync?.workspaceId
+            undefined
           );
           setConflictDetails(null);
           setCurrentProjectDoc(forked);
-          editor.loadProject(forked.circuit, forked.presentation.groups);
+          editor.loadProject(forked.circuit, forked.presentation.groups, undefined, "initial");
         }}
         onLoadRemote={async () => {
           if (!conflictDetails) return;
@@ -1137,7 +1231,7 @@ const WorkspaceApp: React.FC = () => {
           );
           setConflictDetails(null);
           setCurrentProjectDoc(loaded);
-          editor.loadProject(loaded.circuit, loaded.presentation.groups);
+          editor.loadProject(loaded.circuit, loaded.presentation.groups, undefined, "remote");
         }}
         onReplaceRemote={async () => {
           if (!currentProjectDoc) return;
@@ -1146,7 +1240,7 @@ const WorkspaceApp: React.FC = () => {
           );
           setConflictDetails(null);
           setCurrentProjectDoc(replaced);
-          editor.loadProject(replaced.circuit, replaced.presentation.groups);
+          editor.loadProject(replaced.circuit, replaced.presentation.groups, undefined, "local");
         }}
         onCancel={() => setConflictDetails(null)}
       />
@@ -1191,7 +1285,7 @@ const WorkspaceApp: React.FC = () => {
           try {
             const loaded = await openRemoteProject(targetProjectId, editor.circuit);
             setCurrentProjectDoc(loaded);
-            editor.loadProject(loaded.circuit, loaded.presentation.groups);
+            editor.loadProject(loaded.circuit, loaded.presentation.groups, undefined, "remote");
             void saveActiveProject(loaded);
             navigate("editor");
           } catch (err) {

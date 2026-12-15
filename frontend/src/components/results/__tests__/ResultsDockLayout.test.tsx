@@ -50,7 +50,11 @@ describe("Results Dock Resizing, Right Docking, and State Preservation (Phase 4)
   it("preserves active tab selection across re-renders without remounting", () => {
     render(<App />);
 
-    // Dock is expanded in default Split Workspace preset: select DC Operating Point tab
+    // Dock is collapsed by default: click toggle to expand
+    const toggleBtn = screen.getByTestId("results-dock-toggle");
+    fireEvent.click(toggleBtn);
+
+    // Select DC Operating Point tab
     const tableTab = screen.getByTestId("tab-table");
     fireEvent.click(tableTab);
     expect(tableTab.className).toContain("font-semibold");
@@ -58,6 +62,10 @@ describe("Results Dock Resizing, Right Docking, and State Preservation (Phase 4)
 
   it("renders DockSplitter when dock is expanded and does not show maximize button", () => {
     render(<App />);
+
+    // Dock is collapsed by default: click toggle to expand
+    const toggleBtn = screen.getByTestId("results-dock-toggle");
+    fireEvent.click(toggleBtn);
 
     // Dock splitter should be present in expanded mode
     const splitter = screen.getByTestId("dock-splitter");

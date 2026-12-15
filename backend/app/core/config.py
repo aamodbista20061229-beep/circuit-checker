@@ -26,6 +26,14 @@ class Settings(BaseSettings):
     enable_docs: bool | None = None
     database_url: str = "sqlite:////app/data/circuit_builder.db"
 
+    # Gemini & Autonomous Agent configuration
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-3.8-flash"
+    gemini_fallback_model: str | None = "gemini-3.5-flash-lite"
+    agent_max_turns: int = 10
+    agent_step_timeout_seconds: int = 60
+    agent_task_ttl_seconds: int = 7200
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

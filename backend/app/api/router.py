@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter
 
+from app.api.agent import agent_router
 from app.api.auth import auth_router
 from app.api.health import v1_health_router
 from app.api.invitations import invitations_router
@@ -21,4 +22,5 @@ def build_api_v1_router() -> APIRouter:
     router.include_router(workspaces_router)
     router.include_router(projects_router)
     router.include_router(simulation_router)
+    router.include_router(agent_router)
     return router

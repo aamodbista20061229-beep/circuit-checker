@@ -251,6 +251,57 @@ function generateArchiveKey(projectId: string): string {
 }
 
 /**
+ * Evaluates whether a project document represents an active local-only or unsynced draft
+ * that must be preserved to archive before being replaced by another project or an empty project.
+ *
+ * Rules:
+ * 1. Must be a non-null document.
+ * 2. If opening the exact same destination project, replacement of a different project does not occur.
+ * 3. Must have meaningful user circuit content (components or connections).
+ * 4. Must be unsynced (no backend sync metadata, or hasUnsyncedWork is true).
+ * An unchanged, safely synchronized project document is not archived unnecessarily.
+ */
+export function shouldArchiveBeforeReplacement(
+  doc: ProjectDocument | null | undefined,
+  destinationProjectId?: string
+): boolean {
+  if (!doc) return false;
+
+  // If opening the exact same remote project, it is not a replacement of a different project
+  if (destinationProjectId && doc.sync?.backendProjectId === destinationProjectId) {
+    return false;
+  }
+
+  // Check for non-empty circuit content
+  const hasContent =
+    (Array.isArray(doc.circuit?.components) && doc.circuit.components.length > 0) ||
+    (Array.isArray(doc.circuit?.connections) && doc.circuit.connections.length > 0);
+
+  if (!hasContent) {
+    return false;
+  }
+
+  // If there is no sync metadata (pure local-only / guest draft), or it has unsynced local work
+  const isUnsynced = !doc.sync || !!doc.sync.hasUnsyncedWork;
+  return isUnsynced;
+}
+
+/**
+ * Preserves the active project document to archive if needed before replacement.
+ * Durability guarantee: Waits for archive transaction completion.
+ * If archiving fails, throws an error so caller can abort replacement.
+ */
+export async function preserveDraftBeforeReplacement(
+  doc: ProjectDocument | null | undefined,
+  destinationProjectId?: string
+): Promise<string | null> {
+  if (shouldArchiveBeforeReplacement(doc, destinationProjectId)) {
+    return archiveCurrentProject(doc!, "pre_remote_open");
+  }
+  return null;
+}
+
+/**
  * Atomically archives the current project document to IndexedDB with a dedicated key.
  * Durability guarantee: waits for transaction.oncomplete before resolving.
  * If this fails, the caller MUST NOT overwrite the active project.
