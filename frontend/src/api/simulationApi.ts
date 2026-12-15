@@ -10,8 +10,11 @@ import type {
   ValidationResponse,
 } from "./types";
 
-let customBaseUrl = "";
+const configuredBaseUrl = (
+  import.meta.env.VITE_API_BASE_URL ?? ""
+).replace(/\/+$/, "");
 
+let customBaseUrl = configuredBaseUrl;
 /**
  * Configure an explicit API base URL (useful for testing or external environments).
  * Defaults to "" which relies on same-origin / Vite reverse proxy.
